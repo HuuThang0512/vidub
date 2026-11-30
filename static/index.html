@@ -15,6 +15,13 @@ header .sp{flex:1}
 select,input,textarea,button{font:inherit;color:inherit}
 .wrap{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(340px,1fr);gap:18px;padding:18px 20px;max-width:1500px;margin:auto}
 @media(max-width:980px){.wrap{grid-template-columns:1fr}}
+@media(min-width:981px){
+  .wrap{align-items:start}
+  .wrap>div:first-child{position:sticky;top:var(--hdr,58px);max-height:calc(100vh - var(--hdr,58px) - 12px);display:flex;flex-direction:column;gap:14px}
+  .wrap>div:first-child>.card{margin-bottom:0}
+  .wrap>div:first-child>.card:last-child{flex:1;min-height:150px;display:flex;flex-direction:column}
+  .wrap>div:first-child .tbl{max-height:none;flex:1;min-height:0}
+}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;margin-bottom:14px}
 .card h2{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--mut);margin:0 0 12px;display:flex;align-items:center;gap:8px}
 .card h2 .n{background:var(--acc);color:#111;border-radius:50%;width:20px;height:20px;display:inline-grid;place-items:center;font-size:12px;font-weight:700}
@@ -279,7 +286,7 @@ function hexA(h,a){const n=parseInt(h.slice(1),16);return`rgba(${n>>16},${n>>8&2
 function upd(){
   const s=style(),ov=$('ov'),sp=$('ovText'),H=$('stage').clientHeight||300;
   // video occupies the letterboxed area; approximate using real aspect
-  const fo=frameOpt(),oar=outAR(),stg=$('stage');stg.style.aspectRatio=String(oar);stg.style.maxHeight='70vh';stg.style.marginInline='auto';stg.style.width=oar<1?`min(100%, calc(70vh * ${oar}))`:'100%';
+  const fo=frameOpt(),oar=outAR(),stg=$('stage');stg.style.aspectRatio=String(oar);const SH=innerWidth>980?'52vh':'70vh';stg.style.maxHeight=SH;stg.style.marginInline='auto';stg.style.width=`min(100%, calc(${SH} * ${oar}))`;
   const changed=fo.aspect!='keep';$('fitBox').classList.toggle('hide',!changed);$('cropRow').classList.toggle('hide',!(changed&&fo.fit=='crop'));$('cxV').textContent=fo.x<34?'trái':fo.x>66?'phải':'giữa';
   const W=stg.clientWidth, Hs=stg.clientHeight||H;
   const vid=$('vid');vid.style.objectFit=(changed&&fo.fit=='crop')?'cover':'contain';vid.style.objectPosition=`${fo.x}% 50%`;
@@ -472,10 +479,12 @@ async function doUpdate(){
     setTimeout(function w(){fetch('/api/version').then(()=>location.reload()).catch(()=>setTimeout(w,1500))},6000)}
   catch(e){$('stMsg').innerHTML='<span class="err">⚠ '+esc(e.message)+'</span>';$('btnUpdate').disabled=false}
 }
+function setHdr(){const hd=document.querySelector('header');if(hd)document.documentElement.style.setProperty('--hdr',(hd.offsetHeight+8)+'px')}
+addEventListener('resize',setHdr);
 // ---------- init ----------
 document.querySelectorAll('input,select').forEach(e=>{if(!['file','key','sampleText'].includes(e.id))e.addEventListener('input',upd)});
 new ResizeObserver(upd).observe($('stage'));
-loadSettings();loadCfg().then(()=>{if(/^gemini-(2\.5|3\.[6-9])-flash$/.test($('gModel').value)||!$('gModel').value){window._autoModel=true;loadModels()}});checkUpdate();loadVoices().catch(()=>{});loadJobs().then(()=>{if(localStorage.vidubJob)openJob(localStorage.vidubJob).catch(()=>localStorage.removeItem('vidubJob'))});
+setHdr();loadSettings();loadCfg().then(()=>{if(/^gemini-(2\.5|3\.[6-9])-flash$/.test($('gModel').value)||!$('gModel').value){window._autoModel=true;loadModels()}});checkUpdate();loadVoices().catch(()=>{});loadJobs().then(()=>{if(localStorage.vidubJob)openJob(localStorage.vidubJob).catch(()=>localStorage.removeItem('vidubJob'))});
 upd();
 </script>
 </body>
