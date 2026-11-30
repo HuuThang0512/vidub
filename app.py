@@ -581,27 +581,50 @@ def do_render(j, opt):
     items = []
     if dub:
         buf = array.array('h', bytes(2 * int((total + 2) * SR)))
-        for i, s in enumerate(segs):
+        # Group lines that belong to the SAME sentence into one speech unit, so a sentence that the
+        # transcriber split across two lines ("... cắn một" | "miếng vừa ...") is read in one breath.
+        END = re.compile(r'[.!?…。！？]["”’»)\]]*\s*$')
+        units, cur = [], []
+        for k, s in enumerate(segs):
+            cur.append(k)
+            nxt_start = segs[k + 1]['start'] if k + 1 < len(segs) else None
+            long_unit = segs[cur[-1]]['end'] - segs[cur[0]]['start'] > 30 or len(cur) >= 4
+            gap = (nxt_start - s['end']) if nxt_start is not None else 99
+            if END.search(s['tgt'].strip()) or nxt_start is None or long_unit or gap > 2.5:
+                units.append(cur); cur = []
+        if cur: units.append(cur)
+        tag = re.sub(r'[^\w]', '', f"{voice}{rate}{pitch}")
+        ext = 'wav' if voice.startswith('vieneu:') else 'mp3'
+        done = 0
+        for u, idxs in enumerate(units):
             check(j)
-            nxt = segs[i + 1]['start'] if i + 1 < len(segs) else total
-            slot = max(nxt - s['start'] - 0.08, 0.4)
-            tag = re.sub(r'[^\w]', '', f"{voice}{rate}{pitch}")
-            ext = 'wav' if voice.startswith('vieneu:') else 'mp3'
-            mp3 = os.path.join(tdir, f"{i}_{__import__('hashlib').md5((s['tgt'] + voice).encode()).hexdigest()[:10]}_{tag}.{ext}")
-            status(j, step='render', progress=int(i / len(segs) * 80),
-                   msg=('Đang tải model VieNeu (lần đầu ~10-60 giây)...' if ext == 'wav' and i == 0 else f'Đang đọc giọng câu {i + 1}/{len(segs)}...'))
+            first, last = segs[idxs[0]], segs[idxs[-1]]
+            text = ' '.join(segs[k]['tgt'].strip() for k in idxs)
+            nxt = segs[idxs[-1] + 1]['start'] if idxs[-1] + 1 < len(segs) else total
+            start = first['start']
+            slot = max(nxt - start - 0.08, 0.4)
+            mp3 = os.path.join(tdir, f"u{idxs[0]}_{__import__('hashlib').md5((text + voice).encode()).hexdigest()[:10]}_{tag}.{ext}")
+            status(j, step='render', progress=int(done / len(segs) * 80),
+                   msg=('Đang tải model VieNeu (lần đầu ~10-60 giây)...' if ext == 'wav' and u == 0
+                        else f'Đang đọc giọng câu {done + 1}-{done + len(idxs)}/{len(segs)}...'))
             if not (os.path.exists(mp3) and os.path.getsize(mp3) > 500):
-                tts(s['tgt'], mp3, voice, rate, pitch,
-                    on_wait=lambda a, i=i: status(j, msg=f'Edge TTS đang giới hạn lượt gọi, chờ thử lại câu {i + 1} (lần {a + 1})... Mẹo: hủy rồi chọn giọng VieNeu sẽ nhanh hơn.'),
+                tts(text, mp3, voice, rate, pitch,
+                    on_wait=lambda a, u=u: status(j, msg=f'Edge TTS đang giới hạn lượt gọi, chờ thử lại (lần {a + 1})... Mẹo: hủy rồi chọn giọng VieNeu sẽ nhanh hơn.'),
                     cancel=lambda: check(j))
             d0 = dur(mp3); sp = min(max(d0 / slot, 1.0), maxspeed)
             wv = os.path.join(tdir, 'seg.wav')
             subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', mp3, '-af', f'atempo={sp:.3f}', '-ac', '1', '-ar', str(SR), '-sample_fmt', 's16', wv], check=True)
             with wave.open(wv) as f: pcm = array.array('h', f.readframes(f.getnframes()))
-            off = int(s['start'] * SR); n = min(len(pcm), len(buf) - off)
+            off = int(start * SR); n = min(len(pcm), len(buf) - off)
             if n > 0: buf[off:off + n] = pcm[:n]
-            end = min(nxt - 0.05, s['start'] + max(s['end'] - s['start'], d0 / sp))
-            items.append((s['start'], max(end, s['start'] + 0.5), s['tgt']))
+            spoken = d0 / sp
+            # subtitles: each line shown while ITS part of the sentence is being spoken (split by text length)
+            uend = min(nxt - 0.05, start + max(last['end'] - start, spoken))
+            lens = [max(1, len(segs[k]['tgt'])) for k in idxs]; tot = sum(lens); x = start
+            for k, L in zip(idxs, lens):
+                y = uend if k == idxs[-1] else x + (uend - start) * L / tot
+                items.append((x, max(y, x + 0.4), segs[k]['tgt'])); x = y
+            done += len(idxs)
         vw = os.path.join(d, 'voice.wav')
         with wave.open(vw, 'wb') as f:
             f.setnchannels(1); f.setsampwidth(2); f.setframerate(SR); f.writeframes(buf.tobytes())
