@@ -408,7 +408,16 @@ Style: Default,{font},{size},{primary},{primary},{outline_col},{back},{bold},{it
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = []
-    for a, b, t in items:
+    mode = st.get('subMode', 'line')
+    if mode in ('reveal', 'karaoke', 'chunk'):
+        c6 = lambda c: '&H' + c[-6:] + '&'   # \\1c wants &HBBGGRR& (no alpha)
+        hl = c6(ass_color(st.get('hlColor', '#FFD400')))
+        base = c6(primary)
+        lines = word_events(items, st, mode, hl, base)
+        open(path, 'w', encoding='utf-8-sig').write(hdr + '\n'.join(lines) + '\n')
+        return
+    for it in items:
+        a, b, t = it[0], it[1], it[2]
         t = (t or '').replace('\n', ' ').replace('{', '(').replace('}', ')')
         if st.get('upper'): t = t.upper()
         mc = int(st.get('maxChars', 42))
@@ -424,6 +433,61 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             t = r'\N'.join(rows)
         lines.append(f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,,0,0,0,,{t}')
     open(path, 'w', encoding='utf-8-sig').write(hdr + '\n'.join(lines) + '\n')
+
+def wrap_words(words, mc):
+    rows, cur = [], []
+    for w in words:
+        if cur and mc > 0 and len(' '.join(cur)) + 1 + len(w) > mc: rows.append(cur); cur = [w]
+        else: cur.append(w)
+    if cur: rows.append(cur)
+    return rows
+
+def word_times(words, sa, sb):
+    """Estimate when each word is spoken inside [sa, sb] (weighted by length, small pause after punctuation)."""
+    wts = [len(w) + 2 + (3 if re.search(r'[,.;:!?…，。！？]$', w) else 0) for w in words]
+    tot = sum(wts) or 1; out = []; x = sa
+    for w in wts:
+        y = x + (sb - sa) * w / tot; out.append((x, y)); x = y
+    return out
+
+def word_events(items, st, mode, hl, base):
+    """Build ASS Dialogue lines for word-synced modes. Times inside \\t() are ms relative to the line start."""
+    ev = []
+    mc = int(st.get('maxChars', 42))
+    for it in items:
+        a, b, t = it[0], it[1], it[2]
+        sa, sb = (it[3], it[4]) if len(it) >= 5 else (a, b)
+        t = ' '.join((t or '').replace('{', '(').replace('}', ')').split())
+        if st.get('upper'): t = t.upper()
+        words = t.split(' ')
+        if not words or not t: continue
+        tm = word_times(words, max(a, sa), min(b, max(sb, sa + 0.3)))
+        if mode == 'chunk':
+            n = max(1, int(st.get('chunkWords', 3)))
+            groups = [list(range(i, min(i + n, len(words)))) for i in range(0, len(words), n)]
+            for gi, g in enumerate(groups):
+                ga = a if gi == 0 else tm[g[0]][0]
+                gb = b if gi == len(groups) - 1 else tm[groups[gi + 1][0]][0]
+                parts = []
+                for k in g:
+                    s0 = int((tm[k][0] - ga) * 1000); s1 = int((tm[k][1] - ga) * 1000)
+                    parts.append(f'{{\\1c{base}\\t({max(0, s0)},{max(0, s0) + 1},\\1c{hl})\\t({max(1, s1)},{max(1, s1) + 1},\\1c{base})}}{words[k]}')
+                ev.append(f'Dialogue: 0,{ass_time(ga)},{ass_time(max(gb, ga + 0.2))},Default,,0,0,0,,' + ' '.join(parts))
+            continue
+        rows = wrap_words(words, mc)
+        k = 0; out_rows = []
+        for r in rows:
+            parts = []
+            for w in r:
+                s0 = max(0, int((tm[k][0] - a) * 1000))
+                if mode == 'reveal':
+                    parts.append(f'{{\\alpha&HFF&\\t({s0},{s0 + 120},\\alpha&H00&)}}{w}')
+                else:  # karaoke: whole line visible, spoken words switch to highlight colour
+                    parts.append(f'{{\\1c{base}\\t({s0},{s0 + 80},\\1c{hl})}}{w}')
+                k += 1
+            out_rows.append(' '.join(parts))
+        ev.append(f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,,0,0,0,,' + r'\N'.join(out_rows))
+    return ev
 
 def split_sub(text, maxc):
     """Split text into chunks <= maxc chars, preferring sentence / clause boundaries."""
@@ -455,13 +519,17 @@ def split_sub(text, maxc):
 
 def split_items(items, maxc):
     out = []
-    for a, b, t in items:
+    for it in items:
+        a, b, t = it[0], it[1], it[2]
+        sa, sb = (it[3], it[4]) if len(it) >= 5 else (a, b)
         ch = split_sub(t, maxc)
-        if len(ch) == 1: out.append((a, b, ch[0])); continue
-        tot = sum(len(c) for c in ch); x = a
+        if len(ch) == 1: out.append((a, b, ch[0], sa, sb)); continue
+        tot = sum(len(c) for c in ch); x = a; sx = sa
         for k, c in enumerate(ch):
-            y = b if k == len(ch) - 1 else x + (b - a) * len(c) / tot
-            out.append((x, y, c)); x = y
+            last = k == len(ch) - 1
+            y = b if last else x + (b - a) * len(c) / tot
+            sy = sb if last else sx + (sb - sa) * len(c) / tot
+            out.append((x, y, c, sx, sy)); x = y; sx = sy
     return out
 
 ASPECTS = {'16:9': (16, 9), '9:16': (9, 16), '1:1': (1, 1), '4:5': (4, 5)}
@@ -620,10 +688,11 @@ def do_render(j, opt):
             spoken = d0 / sp
             # subtitles: each line shown while ITS part of the sentence is being spoken (split by text length)
             uend = min(nxt - 0.05, start + max(last['end'] - start, spoken))
-            lens = [max(1, len(segs[k]['tgt'])) for k in idxs]; tot = sum(lens); x = start
+            lens = [max(1, len(segs[k]['tgt'])) for k in idxs]; tot = sum(lens); x = start; sx = start
             for k, L in zip(idxs, lens):
                 y = uend if k == idxs[-1] else x + (uend - start) * L / tot
-                items.append((x, max(y, x + 0.4), segs[k]['tgt'])); x = y
+                sy = start + spoken * (sum(lens[:idxs.index(k) + 1]) / tot)
+                items.append((x, max(y, x + 0.4), segs[k]['tgt'], sx, sy)); x = y; sx = sy
             done += len(idxs)
         vw = os.path.join(d, 'voice.wav')
         with wave.open(vw, 'wb') as f:
@@ -631,10 +700,10 @@ def do_render(j, opt):
     else:
         for i, s in enumerate(segs):
             nxt = segs[i + 1]['start'] if i + 1 < len(segs) else total
-            items.append((s['start'], min(nxt - 0.05, max(s['end'], s['start'] + 1)), s['tgt']))
+            items.append((s['start'], min(nxt - 0.05, max(s['end'], s['start'] + 1)), s['tgt'], s['start'], s['end']))
     # subtitle files
     open(os.path.join(d, 'output.srt'), 'w', encoding='utf-8').write(
-        '\n'.join(f'{k + 1}\n{srt_time(a)} --> {srt_time(b)}\n{t}\n' for k, (a, b, t) in enumerate(items)))
+        '\n'.join(f'{k + 1}\n{srt_time(a)} --> {srt_time(b)}\n{t}\n' for k, (a, b, t, *_r) in enumerate(items)))
     maxc = int(opt.get('style', {}).get('maxChars', 42)) * int(opt.get('style', {}).get('maxLines', 2))
     items = split_items(items, maxc)
     burn = opt.get('burn', True)
@@ -837,7 +906,7 @@ def preview(j):
     st = body.get('style', {})
     first = split_sub(text, int(st.get('maxChars', 42)) * int(st.get('maxLines', 2)))[0]
     OW, OH = frame_dims(body, m['width'], m['height'])
-    build_ass(ass, [(0, 100, first)], st, OW, OH)
+    build_ass(ass, [(0, 100, first, -2.0, 2.0)], st, OW, OH)
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(t), '-i', 'input.mp4', '-frames:v', '1', '-vf',
                     'setpts=PTS-STARTPTS,' + blur_vf(body, m['height']) + reframe_vf(body, m['width'], m['height']) + 'ass=preview.ass', 'preview.jpg'], cwd=d, check=True)
     return send_file(os.path.join(d, 'preview.jpg'), mimetype='image/jpeg', max_age=0)

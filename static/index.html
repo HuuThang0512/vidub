@@ -216,6 +216,13 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
       <div class="f"><label>Cách mép <span class="val" id="mgV"></span></label><input type="range" id="margin" min="0" max="30" step="0.5" value="6"></div>
     </div>
     <div class="row">
+      <div class="f"><label>Kiểu hiện chữ</label>
+        <select id="subMode"><option value="line">Cả câu</option><option value="reveal">Hiện dần theo giọng đọc</option><option value="karaoke">Karaoke (chữ đang đọc đổi màu)</option><option value="chunk">Từng cụm chữ (kiểu TikTok)</option></select></div>
+      <div class="f" id="hlBox"><label>Màu chữ đang đọc</label><input type="color" id="hlColor" value="#ffd400"></div>
+      <div class="f" id="cwBox"><label>Số chữ mỗi cụm <span class="val" id="cwV"></span></label><input type="range" id="chunkWords" min="1" max="6" value="3"></div>
+    </div>
+    <p class="muted" id="modeNote" style="margin:-4px 0 10px"></p>
+    <div class="row">
       <div class="f"><label>Tối đa ký tự / dòng <span class="val" id="mcV"></span></label><input type="range" id="maxChars" min="20" max="70" value="42"></div>
       <div class="f"><label>Số dòng tối đa <span class="val" id="mlV"></span></label><input type="range" id="maxLines" min="1" max="3" value="2"></div>
     </div>
@@ -271,12 +278,20 @@ const post=(u,b)=>api(u,{method:'POST',body:JSON.stringify(b||{})});
 const fmt=s=>{s=+s;const m=Math.floor(s/60);return m+':'+String(Math.floor(s%60)).padStart(2,'0')};
 
 // ---------- settings persistence ----------
-const SET_IDS=['wModel','wLang','prov','gModel','target','ctx','vLocale','voice','rate','pitch','bgVol','maxSpeed','font','size','color','outlineColor','outlineWidth','shadow','bg','bgOpacity','position','margin','bold','italic','upper','dub','burn','maxChars','maxLines','blurOn','blurBottom','blurHeight','blurStrength','aspect','fit','cropX','pronoun','tstyle','glossary'];
+const SET_IDS=['wModel','wLang','prov','gModel','target','ctx','vLocale','voice','rate','pitch','bgVol','maxSpeed','font','size','color','outlineColor','outlineWidth','shadow','bg','bgOpacity','position','margin','bold','italic','upper','dub','burn','maxChars','maxLines','blurOn','blurBottom','blurHeight','blurStrength','aspect','fit','cropX','pronoun','tstyle','glossary','subMode','hlColor','chunkWords'];
 function saveSettings(){const o={mode:MODE};SET_IDS.forEach(i=>{const e=$(i);o[i]=e.type=='checkbox'?e.checked:e.value});localStorage.vidub=JSON.stringify(o)}
 function loadSettings(){try{const o=JSON.parse(localStorage.vidub||'{}');SET_IDS.forEach(i=>{if(o[i]===undefined)return;const e=$(i);if(e.type=='checkbox')e.checked=o[i];else if(e.tagName=='SELECT'&&![...e.options].some(x=>x.value==o[i])){const op=new Option(o[i],o[i]);e.add(op);e.value=o[i]}else e.value=o[i]});if(o.mode)setMode(o.mode,true)}catch(e){}}
 
 // ---------- style ----------
-function style(){return{font:$('font').value,size:+$('size').value,color:$('color').value,mode:MODE,outlineColor:$('outlineColor').value,outlineWidth:+$('outlineWidth').value,shadow:+$('shadow').value,bg:$('bg').value,bgOpacity:+$('bgOpacity').value,position:$('position').value,margin:+$('margin').value,bold:$('bold').checked,italic:$('italic').checked,upper:$('upper').checked,maxChars:+$('maxChars').value,maxLines:+$('maxLines').value}}
+function style(){return{font:$('font').value,size:+$('size').value,color:$('color').value,mode:MODE,outlineColor:$('outlineColor').value,outlineWidth:+$('outlineWidth').value,shadow:+$('shadow').value,bg:$('bg').value,bgOpacity:+$('bgOpacity').value,position:$('position').value,margin:+$('margin').value,bold:$('bold').checked,italic:$('italic').checked,upper:$('upper').checked,maxChars:+$('maxChars').value,maxLines:+$('maxLines').value,subMode:$('subMode').value,hlColor:$('hlColor').value,chunkWords:+$('chunkWords').value}}
+function setOv(txt,frac){
+  const md=$('subMode').value,el=$('ovText');window._ovTxt=txt;window._ovFrac=frac;
+  if(md=='line'){el.textContent=txt;return}
+  let w=txt.split(/\s+/).filter(Boolean),hl=$('hlColor').value,n=Math.max(0,Math.min(w.length,Math.floor((frac==null?.5:frac)*w.length)));
+  if(md=='chunk'){const c=+$('chunkWords').value,g=Math.floor(Math.max(0,n-1)/c)*c;w=w.slice(g,g+c);n=Math.min(w.length,n-g);
+    el.innerHTML=w.map((x,i)=>i==n-1?`<span style="color:${hl}">${esc(x)}</span>`:esc(x)).join(' ');return}
+  el.innerHTML=w.map((x,i)=>md=='reveal'?(i<n?esc(x):`<span style="opacity:0">${esc(x)}</span>`):(i<n?`<span style="color:${hl}">${esc(x)}</span>`:esc(x))).join(' ');
+}
 function frameOpt(){return{aspect:$('aspect').value,fit:$('fit').value,x:+$('cropX').value}}
 function outAR(){const a=$('aspect').value,src=META.width&&META.height?META.width/META.height:16/9;if(a=='keep')return src;const[p,q]=a.split(':').map(Number);return p/q}
 function blurOpt(){return{on:$('blurOn').checked,bottom:+$('blurBottom').value,height:+$('blurHeight').value,strength:+$('blurStrength').value}}
@@ -303,6 +318,9 @@ function upd(){
   const bo=blurOpt(),band=$('blurBand');band.classList.toggle('hide',!bo.on||$('tabOut').classList.contains('on'));$('blurRow').classList.toggle('hide',!bo.on);
   band.style.height=(bo.height/100*ph)+'px';band.style.bottom='auto';band.style.top=(py0+ph*(1-(bo.bottom+bo.height)/100))+'px';band.style.left=Math.max(0,px0)+'px';band.style.right='auto';band.style.width=Math.min(W,pw)+'px';band.style.backdropFilter=band.style.webkitBackdropFilter=`blur(${bo.strength/3}px)`;
   sp.style.display='inline-block';sp.style.maxWidth=(s.maxChars*px*0.55)+'px';
+  const md=$('subMode').value;$('hlBox').classList.toggle('hide',!(md=='karaoke'||md=='chunk'));$('cwBox').classList.toggle('hide',md!='chunk');$('cwV').textContent=$('chunkWords').value;
+  $('modeNote').textContent={line:'Hiện nguyên câu như phụ đề thường.',reveal:'Đọc tới chữ nào hiện chữ đó — hợp với video gốc không có phụ đề.',karaoke:'Hiện cả câu, chữ đang được đọc đổi màu.',chunk:'Mỗi lần hiện vài chữ to, chữ đang đọc được tô màu — kiểu TikTok/Reels. Nên tăng cỡ chữ và đặt ở giữa.'}[md];
+  if(window._ovTxt!=null)setOv(window._ovTxt,window._ovFrac);
   $('mcV').textContent=s.maxChars;$('mlV').textContent=s.maxLines;$('bbV').textContent=bo.bottom+'%';$('bhV').textContent=bo.height+'%';$('bsV').textContent=bo.strength;
   ov.style.top=ov.style.bottom='auto';ov.style.transform='';
   if(s.position=='bottom')ov.style.bottom=(off+m)+'px';else if(s.position=='top')ov.style.top=(off+m)+'px';else{ov.style.top='50%';ov.style.transform='translateY(-50%)'}
@@ -348,7 +366,7 @@ async function saveSegs(){await post(`/api/job/${JOB}/segs`,{segs:SEGS});dirty=f
 function seek(i){showTab('in');$('vid').currentTime=SEGS[i].start+.05;$('vid').play()}
 $('vid').addEventListener('timeupdate',()=>{
   const t=$('vid').currentTime;let k=-1;for(let i=0;i<SEGS.length;i++){if(SEGS[i].start<=t&&t<(SEGS[i+1]?SEGS[i+1].start:1e9)){k=i;break}}
-  if(k>=0&&!$('tabOut').classList.contains('on')){const s=SEGS[k];$('ovText').textContent=firstChunk(s.tgt||s.src);document.querySelectorAll('#segBody tr').forEach(r=>r.classList.toggle('cur',r.dataset.i==k))}
+  if(k>=0&&!$('tabOut').classList.contains('on')){const s=SEGS[k];setOv(firstChunk(s.tgt||s.src),(t-s.start)/Math.max(.5,((SEGS[k+1]?SEGS[k+1].start:s.end)-s.start)));document.querySelectorAll('#segBody tr').forEach(r=>r.classList.toggle('cur',r.dataset.i==k))}
 });
 
 // ---------- tabs ----------
