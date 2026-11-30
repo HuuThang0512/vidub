@@ -139,11 +139,11 @@ def do_transcribe(j, model_size, lang):
     status(j, step='transcribed', progress=100, msg=f'Xong: {len(out)} câu (ngôn ngữ: {info.language})')
 
 # ---------------- 2. translate ----------------
-def gclient(key):
+def gclient(key, timeout_ms=180000):
     """Gemini client pinned to v1beta (newer google-genai defaults to v1, where JSON mode is not available)."""
     from google import genai
     from google.genai import types
-    try: return genai.Client(api_key=key, http_options=types.HttpOptions(api_version='v1beta'))
+    try: return genai.Client(api_key=key, http_options=types.HttpOptions(api_version='v1beta', timeout=timeout_ms))
     except Exception: return genai.Client(api_key=key)
 
 def parse_json_array(txt):
@@ -163,30 +163,125 @@ def gemini_models(key):
             names.append(n)
     return names
 
-def tr_gemini(key, model, texts, target, context):
-    from google import genai
+FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite']
+BUSY = ('503', '504', 'UNAVAILABLE', 'DEADLINE_EXCEEDED', 'overloaded', 'high demand', 'timed out', 'Timeout')
+
+def gem_call(key, model, prompt, want_json=True, temperature=0.3):
+    """Gemini call; if the chosen model is overloaded / times out, automatically try backup models."""
+    chain = [model] + [m for m in FALLBACK_MODELS if m != model]
+    last = None
+    for m in chain:
+        try:
+            return _gem_call1(key, m, prompt, want_json, temperature)
+        except Exception as e:
+            last = e
+            if not any(x in str(e) for x in BUSY) and 'NOT_FOUND' not in str(e): raise
+            print('Gemini', m, 'busy/unavailable -> trying next model:', str(e)[:80])
+    raise last
+
+def _gem_call1(key, model, prompt, want_json, temperature):
     from google.genai import types
-    c = gclient(key)
-    prompt = (f"Translate each subtitle line into natural, spoken {target} for a voice-over. "
-              "Keep it concise (similar length to the source, it must be read aloud in the same time). "
-              "Keep product names and common technical terms (API, prompt, token, model names, eval...) in English. "
-              "Return ONLY a JSON array of strings with exactly the same number of items, same order.\n"
-              + (f"Context: {context}\n" if context else '') + "Lines:\n" + json.dumps(texts, ensure_ascii=False))
-    for attempt in range(4):
+    c = gclient(key, 90000)
+    last = None
+    for attempt in range(3):
         try:
             try:
-                r = c.models.generate_content(model=model, contents=prompt,
-                                              config=types.GenerateContentConfig(response_mime_type='application/json', temperature=0.3))
+                cfg = types.GenerateContentConfig(temperature=temperature, **({'response_mime_type': 'application/json'} if want_json else {}))
+                r = c.models.generate_content(model=model, contents=prompt, config=cfg)
             except Exception as je:
-                if 'JSON mode' not in str(je) and 'response_mime_type' not in str(je): raise
-                r = c.models.generate_content(model=model, contents=prompt,  # fallback: plain text, parse the array ourselves
-                                              config=types.GenerateContentConfig(temperature=0.3))
-            arr = parse_json_array(r.text)
-            if isinstance(arr, list) and len(arr) == len(texts): return [str(x) for x in arr]
-            raise ValueError(f'Gemini trả về {len(arr)} dòng thay vì {len(texts)}')
+                if not want_json or ('JSON mode' not in str(je) and 'response_mime_type' not in str(je)): raise
+                r = c.models.generate_content(model=model, contents=prompt, config=types.GenerateContentConfig(temperature=temperature))
+            if not want_json: return (r.text or '').strip()
+            txt = (r.text or '').strip()
+            if txt.startswith('```'): txt = txt.strip('`').split('\n', 1)[-1].rsplit('```', 1)[0]
+            return json.loads(txt)
         except Exception as e:
-            if attempt == 3: raise
-            time.sleep(3 * (attempt + 1))
+            last = e
+            if any(x in str(e) for x in ('API_KEY_INVALID', 'PERMISSION_DENIED', 'API key not valid', 'NOT_FOUND')): raise
+            if any(x in str(e) for x in ('503', 'UNAVAILABLE', 'high demand', 'overloaded')): raise  # overloaded -> switch model now
+            if any(x in str(e) for x in ('504', 'DEADLINE_EXCEEDED', 'timed out')) and attempt >= 1: raise  # slow model -> switch fast
+            if attempt < 2: time.sleep(3 * (attempt + 1))
+    raise last
+
+PRONOUNS = {
+    'auto': 'Choose natural Vietnamese pronouns from the relationship between speaker and audience; keep them CONSISTENT for the whole video.',
+    'ban-minh': 'Speaker refers to self as "mình", addresses the audience as "bạn" / "các bạn".',
+    'toi-ban': 'Speaker refers to self as "tôi", addresses the audience as "bạn" / "các bạn".',
+    'anh-em': 'Speaker refers to self as "anh", addresses the listener as "em" (warm, older-to-younger).',
+    'em-anh': 'Speaker refers to self as "em", addresses the listener as "anh" / "chị".',
+    'tao-may': 'Very casual, friends/arguments: "tao" / "mày".',
+}
+STYLES = {
+    'natural': 'natural, conversational spoken Vietnamese, like a good Vietnamese YouTuber',
+    'formal': 'clear, polite, slightly formal Vietnamese suitable for lectures/news',
+    'story': 'vivid storytelling Vietnamese (kể chuyện), smooth and emotional',
+    'genz': 'playful, witty GenZ Vietnamese, but still easy to understand',
+}
+
+def analyze_transcript(key, model, segs, target, context):
+    lines = '\n'.join(f"{i}: {s['src']}" for i, s in enumerate(segs))
+    if len(lines) > 60000: lines = lines[:60000] + '\n...'
+    prompt = f"""You are preparing to translate a video's subtitles into {target}.
+Below is the FULL transcript, auto-generated by speech recognition (it may contain recognition mistakes, and lines are fragments of continuous speech).
+{('User notes: ' + context) if context else ''}
+
+Return JSON with these keys:
+- "summary": 2-4 sentences in Vietnamese: what the video is about.
+- "genre": short Vietnamese label (e.g. "bài giảng công nghệ", "phim ngắn tình cảm", "review sản phẩm").
+- "speakers": Vietnamese description of who speaks to whom (narrator? characters? their relationship, gender, age if inferable).
+- "pronouns": the Vietnamese pronoun pair you recommend (e.g. "mình - các bạn").
+- "tone": Vietnamese description of tone/style.
+- "glossary": list of {{"src": term, "tgt": translation or "giữ nguyên"}} for names, technical terms, recurring phrases (max 30). Fix obvious recognition errors of names here.
+
+TRANSCRIPT:
+{lines}"""
+    r = gem_call(key, model, prompt, want_json=True, temperature=0.2)
+    return r if isinstance(r, dict) else {}
+
+def notes_text(an):
+    if not an: return ''
+    g = '; '.join(f"{x.get('src')} → {x.get('tgt')}" for x in (an.get('glossary') or []) if x.get('src'))
+    return '\n'.join(x for x in [
+        f"Nội dung: {an.get('summary', '')}", f"Thể loại: {an.get('genre', '')}", f"Người nói: {an.get('speakers', '')}",
+        f"Xưng hô: {an.get('pronouns', '')}", f"Giọng điệu: {an.get('tone', '')}", f"Thuật ngữ: {g}" if g else ''] if x.strip())
+
+def tr_gemini(key, model, texts, target, context, notes='', before=None, after=None, pronoun='auto', style='natural', glossary=''):
+    before = before or []; after = after or []
+    prev = '\n'.join(f'- "{s}" => "{t}"' for s, t in before) or '(start of video)'
+    nxt = '\n'.join(f'- "{s}"' for s in after) or '(end of video)'
+    items = '\n'.join(f'{i}: {s}' for i, s in enumerate(texts))
+    prompt = f"""You are a professional subtitle translator and dubbing script writer. Translate into {target}.
+
+ABOUT THIS VIDEO (read carefully, use it to get meaning, tone and pronouns right):
+{notes or '(no notes)'}
+{('Extra instructions from the user: ' + context) if context else ''}
+{('User glossary (MUST follow): ' + glossary) if glossary else ''}
+
+RULES:
+1. Lines are consecutive FRAGMENTS of continuous speech, auto-transcribed (may contain recognition errors). Understand the full sentence across neighbouring lines, translate the MEANING (not word by word), then split your translation so each output line matches the content of its source line. Never move content to another line, never merge or drop lines.
+2. If a source word is obviously a speech-recognition mistake, translate what the speaker clearly meant.
+3. Pronouns: {PRONOUNS.get(pronoun, PRONOUNS['auto'])}
+4. Style: {STYLES.get(style, STYLES['natural'])}. Sound like a native Vietnamese speaker, avoid literal "translationese" (e.g. avoid overusing "được", "bởi", "một cách", "điều đó").
+5. This will be read aloud as a voice-over in the same time slot: keep each line about as long as the source (spoken length), short and punchy.
+6. Keep brand/product names; keep well-known technical terms (API, prompt, token...) in English unless the glossary says otherwise.
+
+PREVIOUS LINES (already translated, for continuity only):
+{prev}
+
+LINES TO TRANSLATE (id: text):
+{items}
+
+NEXT LINES (context only, do NOT translate):
+{nxt}
+
+Return ONLY a JSON array of exactly {len(texts)} strings, in the same order as the ids."""
+    for attempt in range(3):
+        arr = gem_call(key, model, prompt, want_json=True)
+        if isinstance(arr, dict):
+            arr = next((v for v in arr.values() if isinstance(v, list)), arr)
+        if isinstance(arr, list) and len(arr) == len(texts): return [str(x).strip() for x in arr]
+        prompt += f"\n\nIMPORTANT: your previous answer had {len(arr) if isinstance(arr, list) else '?'} items. Return EXACTLY {len(texts)} strings."
+    raise ValueError(f'Gemini trả về sai số dòng ({len(arr) if isinstance(arr, list) else "?"} thay vì {len(texts)})')
 
 def tr_cloud(key, texts, target_code):
     import requests
@@ -210,21 +305,41 @@ def explain_key_error(svc, e):
 
 LANGS = {'vi': 'Vietnamese', 'en': 'English', 'ja': 'Japanese', 'ko': 'Korean', 'zh-CN': 'Simplified Chinese', 'fr': 'French', 'th': 'Thai'}
 
-def do_translate(j, key, provider, model, target, context, only_empty):
+def do_translate(j, key, provider, model, target, context, only_empty, opts=None):
+    opts = opts or {}
     segs = get_segs(j)
     idx = [i for i, s in enumerate(segs) if not (only_empty and s.get('tgt'))]
     status(j, step='translate', progress=0, msg='Đang dịch...')
     if key.startswith('AQ.') and provider in ('auto', 'cloud'):
         provider = 'gemini'  # new-style AI Studio keys are Gemini-only (Cloud Translation rejects them with 401)
+    model = model or 'gemini-3.5-flash'
+    tname = LANGS.get(target, target)
     used = provider
     gem_err = None
-    B = 40
+    notes = (opts.get('notes') or '').strip()
+    if provider in ('auto', 'gemini') and not notes:
+        status(j, progress=2, msg='Bước 1/2: AI đang đọc toàn bộ lời thoại để hiểu ngữ cảnh...')
+        try:
+            an = analyze_transcript(key, model, segs, tname, context)
+            notes = notes_text(an); meta(j, analysis=an, notes=notes)
+        except Exception as e:
+            if provider == 'gemini': raise RuntimeError(explain_key_error('Gemini', e))
+            gem_err = e
+    elif notes:
+        meta(j, notes=notes)
+    B = 25
     for b in range(0, len(idx), B):
         check(j)
         part = idx[b:b + B]; texts = [segs[i]['src'] for i in part]
+        first, last = part[0], part[-1]
+        before = [(segs[k]['src'], segs[k].get('tgt', '')) for k in range(max(0, first - 6), first) if segs[k].get('tgt')]
+        after = [segs[k]['src'] for k in range(last + 1, min(len(segs), last + 5))]
         res = None
-        if provider in ('auto', 'gemini'):
-            try: res = tr_gemini(key, model or 'gemini-2.5-flash', texts, LANGS.get(target, target), context); used = 'gemini'
+        if provider in ('auto', 'gemini') and gem_err is None:
+            try:
+                res = tr_gemini(key, model, texts, tname, context, notes, before, after,
+                                opts.get('pronoun', 'auto'), opts.get('style', 'natural'), opts.get('glossary', ''))
+                used = 'gemini'
             except Exception as e:
                 if provider == 'gemini': raise RuntimeError(explain_key_error('Gemini', e))
                 gem_err = e
@@ -234,10 +349,23 @@ def do_translate(j, key, provider, model, target, context, only_empty):
             except Exception as e:
                 if gem_err is None: raise RuntimeError(explain_key_error('Cloud Translation', e))
                 raise RuntimeError(explain_key_error('Gemini', gem_err) + '  |  Cloud Translation: ' + str(e)[:120])
-        for i, t in zip(part, res): segs[i]['tgt'] = t
+        for i, tt in zip(part, res): segs[i]['tgt'] = tt
         put_segs(j, segs)
-        status(j, progress=int((b + len(part)) / max(1, len(idx)) * 100), msg=f'Đã dịch {b + len(part)}/{len(idx)} câu ({used})')
-    status(j, step='translated', progress=100, msg=f'Dịch xong bằng {"Gemini" if used == "gemini" else "Cloud Translation"}')
+        status(j, progress=5 + int((b + len(part)) / max(1, len(idx)) * 95),
+               msg=f'Bước 2/2: đã dịch {b + len(part)}/{len(idx)} câu ({used})')
+    status(j, step='translated', progress=100, msg=f'Dịch xong bằng {"Gemini (có đọc ngữ cảnh)" if used == "gemini" else "Cloud Translation"}')
+
+def translate_one(j, key, model, target, i, hint, opts):
+    segs = get_segs(j); m = meta(j)
+    notes = (opts.get('notes') or m.get('notes') or '')
+    before = [(segs[k]['src'], segs[k].get('tgt', '')) for k in range(max(0, i - 6), i)]
+    after = [segs[k]['src'] for k in range(i + 1, min(len(segs), i + 5))]
+    ctx = ' '.join(x for x in [opts.get('context', ''), (f'For this line: {hint}' if hint else
+                   'Give a better, more natural alternative than the current translation: ' + (segs[i].get('tgt') or ''))] if x)
+    r = tr_gemini(key, model or 'gemini-3.5-flash', [segs[i]['src']], LANGS.get(target, target), ctx, notes, before, after,
+                  opts.get('pronoun', 'auto'), opts.get('style', 'natural'), opts.get('glossary', ''))[0]
+    segs[i]['tgt'] = r; put_segs(j, segs)
+    return r
 
 # ---------------- 3. subtitles (ASS) ----------------
 def ass_color(hexc, opacity=1.0):
@@ -619,8 +747,19 @@ def translate(j):
     key = d.get('key') or c.get('key')
     if not key: return jsonify({'error': 'Chưa nhập Google API key'}), 400
     ok = run_bg(j, do_translate, key, d.get('provider', 'auto'), d.get('model') or c.get('model'),
-                d.get('target', 'vi'), d.get('context', ''), d.get('onlyEmpty', False))
+                d.get('target', 'vi'), d.get('context', ''), d.get('onlyEmpty', False), d)
     return jsonify({'ok': ok})
+
+@app.post('/api/job/<j>/translate-one')
+def translate_one_route(j):
+    jdir(j); d = request.json or {}; c = load_cfg()
+    key = d.get('key') or c.get('key')
+    if not key: return jsonify({'error': 'Chưa nhập Google API key'}), 400
+    try:
+        r = translate_one(j, key, d.get('model') or c.get('model'), d.get('target', 'vi'), int(d['i']), d.get('hint', ''), d)
+        return jsonify({'ok': True, 'tgt': r})
+    except Exception as e:
+        return jsonify({'error': explain_key_error('Gemini', e)}), 400
 
 @app.post('/api/job/<j>/render')
 def render(j):

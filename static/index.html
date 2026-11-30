@@ -140,6 +140,21 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
         <input type="text" id="ctx" placeholder="VD: khóa học về AI evals, xưng 'bạn'"></div>
     </div>
     <div class="row">
+      <div class="f"><label>Xưng hô</label>
+        <select id="pronoun"><option value="auto">Tự động theo nội dung</option><option value="ban-minh">mình – bạn</option><option value="toi-ban">tôi – bạn</option><option value="anh-em">anh – em</option><option value="em-anh">em – anh/chị</option><option value="tao-may">tao – mày</option></select></div>
+      <div class="f"><label>Văn phong</label>
+        <select id="tstyle"><option value="natural">Tự nhiên, đời thường</option><option value="formal">Trang trọng, bài giảng</option><option value="story">Kể chuyện, cảm xúc</option><option value="genz">GenZ, hài hước</option></select></div>
+    </div>
+    <div class="row">
+      <div class="f" style="flex:1 1 100%"><label>Từ điển riêng <span class="muted">(mỗi dòng: từ gốc = cách dịch)</span></label>
+        <textarea id="glossary" rows="2" placeholder="Claude = Claude&#10;eval = bài đánh giá&#10;李明 = Lý Minh"></textarea></div>
+    </div>
+    <div class="row">
+      <div class="f" style="flex:1 1 100%"><label>Ghi chú ngữ cảnh <span class="muted">(AI tự viết khi dịch; anh sửa rồi bấm "Dịch tất cả" để dịch lại theo ghi chú)</span></label>
+        <textarea id="notes" rows="4" placeholder="Để trống: AI sẽ tự đọc toàn bộ lời thoại và viết ghi chú ở đây"></textarea></div>
+    </div>
+    <p class="muted" style="margin:-4px 0 10px">Mẹo: nên dùng <b>gemini-3.5-flash</b> (dịch tốt, nhanh, miễn phí). Nếu model đang quá tải, app tự chuyển sang model dự phòng. Model <b>pro</b> thường cần trả phí. Video tiếng Trung/Nhật: nhận giọng bằng model Whisper <b>medium</b> trở lên.</p>
+    <div class="row">
       <button class="pri" onclick="translate_()" id="btnTr" disabled>Dịch tất cả</button>
       <button onclick="translate_(true)" id="btnTr2" disabled>Chỉ dịch câu còn trống</button>
     </div>
@@ -249,7 +264,7 @@ const post=(u,b)=>api(u,{method:'POST',body:JSON.stringify(b||{})});
 const fmt=s=>{s=+s;const m=Math.floor(s/60);return m+':'+String(Math.floor(s%60)).padStart(2,'0')};
 
 // ---------- settings persistence ----------
-const SET_IDS=['wModel','wLang','prov','gModel','target','ctx','vLocale','voice','rate','pitch','bgVol','maxSpeed','font','size','color','outlineColor','outlineWidth','shadow','bg','bgOpacity','position','margin','bold','italic','upper','dub','burn','maxChars','maxLines','blurOn','blurBottom','blurHeight','blurStrength','aspect','fit','cropX'];
+const SET_IDS=['wModel','wLang','prov','gModel','target','ctx','vLocale','voice','rate','pitch','bgVol','maxSpeed','font','size','color','outlineColor','outlineWidth','shadow','bg','bgOpacity','position','margin','bold','italic','upper','dub','burn','maxChars','maxLines','blurOn','blurBottom','blurHeight','blurStrength','aspect','fit','cropX','pronoun','tstyle','glossary'];
 function saveSettings(){const o={mode:MODE};SET_IDS.forEach(i=>{const e=$(i);o[i]=e.type=='checkbox'?e.checked:e.value});localStorage.vidub=JSON.stringify(o)}
 function loadSettings(){try{const o=JSON.parse(localStorage.vidub||'{}');SET_IDS.forEach(i=>{if(o[i]===undefined)return;const e=$(i);if(e.type=='checkbox')e.checked=o[i];else if(e.tagName=='SELECT'&&![...e.options].some(x=>x.value==o[i])){const op=new Option(o[i],o[i]);e.add(op);e.value=o[i]}else e.value=o[i]});if(o.mode)setMode(o.mode,true)}catch(e){}}
 
@@ -304,6 +319,8 @@ async function refresh(full){
   if(!JOB)return;const d=await api('/api/job/'+JOB);META=d.meta;
   if(full||!d.status.busy||d.status.step=='translate'||d.status.step=='transcribe'){if(full||JSON.stringify(d.segs)!==JSON.stringify(SEGS)){if(!document.activeElement||document.activeElement.tagName!='TEXTAREA'){SEGS=d.segs;drawSegs()}}}
   setStatus(d.status);
+  if(d.meta&&d.meta.notes&&!$('notes').value.trim()&&document.activeElement!==$('notes'))$('notes').value=d.meta.notes;
+  if(full&&d.meta)$('notes').value=d.meta.notes||'';
   $('tabOut').disabled=!d.hasOutput;
   ['dlMp4','dlSrt'].forEach(i=>$(i).classList.toggle('hide',!d.hasOutput));
   if(d.hasOutput){$('dlMp4').href=`/api/job/${JOB}/file/output.mp4?dl=1`;$('dlSrt').href=`/api/job/${JOB}/file/output.srt?dl=1`}
@@ -314,7 +331,7 @@ async function refresh(full){
 function drawSegs(){
   const b=$('segBody');
   if(!SEGS.length){b.innerHTML='<tr><td colspan=3 class="muted">Chưa có dữ liệu</td></tr>';return}
-  b.innerHTML=SEGS.map((s,i)=>`<tr data-i="${i}"><td class="t" onclick="seek(${i})">${fmt(s.start)}</td><td class="s">${esc(s.src)}</td><td><textarea data-i="${i}" rows="2">${esc(s.tgt||'')}</textarea></td></tr>`).join('');
+  b.innerHTML=SEGS.map((s,i)=>`<tr data-i="${i}"><td class="t" onclick="seek(${i})">${fmt(s.start)}</td><td class="s">${esc(s.src)}</td><td><div style="display:flex;gap:4px"><textarea data-i="${i}" rows="2" style="flex:1">${esc(s.tgt||'')}</textarea><button class="retr" title="Dịch lại câu này (Shift+bấm để thêm yêu cầu)" onclick="retr(${i},event)" style="padding:2px 7px;align-self:flex-start">↻</button></div></td></tr>`).join('');
   b.querySelectorAll('textarea').forEach(t=>t.oninput=()=>{SEGS[t.dataset.i].tgt=t.value;dirty=true;$('segInfo').textContent='Có thay đổi chưa lưu'});
   $('segInfo').textContent=`${SEGS.length} câu · ${SEGS.filter(s=>s.tgt).length} đã dịch`;
 }
@@ -371,14 +388,28 @@ async function saveKey(){const k=$('key').value.trim();await post('/api/config',
 async function loadCfg(){const c=await api('/api/config');$('keySaved').textContent=c.hasKey?'(đã lưu '+c.keyHint+')':'';$('keyInfo').textContent=c.hasKey?'🔑 Key: '+c.keyHint:'🔑 Chưa có key'}
 async function loadModels(){
   try{const d=await post('/api/models',{key:$('key').value.trim()});const sel=$('gModel'),cur=sel.value;
-    const pref=d.models.sort((a,b)=>(b.includes('flash')-a.includes('flash'))||b.localeCompare(a));
-    sel.innerHTML=pref.map(m=>`<option>${m}</option>`).join('');if(pref.includes(cur))sel.value=cur;
+    // best default: newest stable "flash" (not lite / preview / special)
+    const ver=m=>{const x=m.match(/gemini-(\d+(?:\.\d+)?)/);return x?parseFloat(x[1]):0};
+    const plain=m=>/flash$/.test(m)&&!/lite|preview|latest|omni|nano|robotics|computer|transcribe|tts|image/.test(m);
+    const GOOD=['gemini-3.5-flash','gemini-2.5-flash','gemini-flash-latest'];  // tested stable on free keys
+    const rank=m=>{const k=GOOD.indexOf(m);return k<0?99:k};
+    const pref=d.models.sort((a,b)=>(rank(a)-rank(b))||(plain(b)-plain(a))||(ver(b)-ver(a))||a.localeCompare(b));
+    sel.innerHTML=pref.map(m=>`<option>${m}</option>`).join('');
+    sel.value=(pref.includes(cur)&&!window._autoModel)?cur:pref[0];window._autoModel=false;saveSettings();
     $('stMsg').innerHTML=`<span class="ok">Key Gemini hợp lệ — ${pref.length} model.</span>`}
   catch(e){$('stMsg').innerHTML=`<span class="err">Không lấy được model Gemini: ${esc(e.message)}. Nếu key là Cloud Translation, chọn "Cloud Translation".</span>`}
 }
+function trOpts(){return{pronoun:$('pronoun').value,style:$('tstyle').value,glossary:$('glossary').value.split('\n').map(x=>x.trim()).filter(Boolean).join('; '),notes:$('notes').value.trim(),context:$('ctx').value,model:$('gModel').value,target:$('target').value,key:$('key').value.trim()}}
+async function retr(i,ev){
+  let hint='';if(ev&&ev.shiftKey){hint=prompt('Yêu cầu khi dịch lại câu này (VD: ngắn hơn, xưng "tớ", giữ nguyên tên riêng...)','');if(hint===null)return}
+  const btn=ev&&ev.target;if(btn){btn.disabled=true;btn.textContent='…'}
+  try{if(dirty)await saveSegs();const r=await post(`/api/job/${JOB}/translate-one`,{...trOpts(),i,hint});SEGS[i].tgt=r.tgt;const ta=document.querySelector(`#segBody textarea[data-i="${i}"]`);if(ta)ta.value=r.tgt}
+  catch(e){$('stMsg').innerHTML='<span class="err">⚠ '+esc(e.message)+'</span>'}
+  if(btn){btn.disabled=false;btn.textContent='↻'}
+}
 async function translate_(onlyEmpty){
   if(dirty)await saveSegs();
-  try{await post(`/api/job/${JOB}/translate`,{key:$('key').value.trim(),provider:$('prov').value,model:$('gModel').value,target:$('target').value,context:$('ctx').value,onlyEmpty:!!onlyEmpty});refresh()}
+  try{await post(`/api/job/${JOB}/translate`,{...trOpts(),provider:$('prov').value,onlyEmpty:!!onlyEmpty});refresh()}
   catch(e){$('stMsg').innerHTML=`<span class="err">${esc(e.message)}</span>`}
 }
 
@@ -444,7 +475,7 @@ async function doUpdate(){
 // ---------- init ----------
 document.querySelectorAll('input,select').forEach(e=>{if(!['file','key','sampleText'].includes(e.id))e.addEventListener('input',upd)});
 new ResizeObserver(upd).observe($('stage'));
-loadSettings();loadCfg();checkUpdate();loadVoices().catch(()=>{});loadJobs().then(()=>{if(localStorage.vidubJob)openJob(localStorage.vidubJob).catch(()=>localStorage.removeItem('vidubJob'))});
+loadSettings();loadCfg().then(()=>{if(/^gemini-(2\.5|3\.[6-9])-flash$/.test($('gModel').value)||!$('gModel').value){window._autoModel=true;loadModels()}});checkUpdate();loadVoices().catch(()=>{});loadJobs().then(()=>{if(localStorage.vidubJob)openJob(localStorage.vidubJob).catch(()=>localStorage.removeItem('vidubJob'))});
 upd();
 </script>
 </body>
