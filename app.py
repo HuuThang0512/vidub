@@ -314,11 +314,16 @@ def fix_breaks(segs):
         if not a or not b or END.search(a): continue
         cut = -1
         for m in re.finditer(r'[.!?…。！？]["”’)\]]*\s+', a): cut = m.end()
-        if cut < 0:
+        if cut < 0 and not segs[i].get('fx'):  # comma rule only once per line -> repeated presses don't cascade
             for m in re.finditer(r'[,;:，；：]\s+', a): cut = m.end()
         if cut <= 0: continue
         tail = a[cut:].strip()
         if not tail or len(tail) > len(a) * 0.6: continue
+        # move the time boundary too: line i loses the tail's share of its duration, line i+1 starts earlier
+        s0 = segs[i]['start']; s1 = segs[i + 1]['start']
+        nb = s0 + (s1 - s0) * (cut / max(1, len(a)))
+        segs[i]['end'] = round(min(segs[i].get('end', nb), nb), 2); segs[i + 1]['start'] = round(nb, 2)
+        segs[i]['fx'] = segs[i + 1]['fx'] = True  # tgt no longer maps 1:1 to src
         segs[i]['tgt'] = a[:cut].strip()
         segs[i + 1]['tgt'] = tail + ' ' + (b[0].lower() + b[1:] if b[:1].isupper() and not b[:2].isupper() else b)
         n += 1
@@ -382,7 +387,11 @@ def translate_one(j, key, model, target, i, hint, opts):
     after = [segs[k]['src'] for k in range(i + 1, min(len(segs), i + 5))]
     ctx = ' '.join(x for x in [opts.get('context', ''), (f'For this line: {hint}' if hint else
                    'Give a better, more natural alternative than the current translation: ' + (segs[i].get('tgt') or ''))] if x)
-    r = tr_gemini(key, model or 'gemini-3.5-flash', [segs[i]['src']], LANGS.get(target, target), ctx, notes, before, after,
+    srcline = segs[i]['src']
+    if segs[i].get('fx') and segs[i].get('tgt'):
+        srcline = segs[i]['tgt']
+        ctx = (ctx + ' ' if ctx else '') + 'The line is already in the target language: rewrite it more naturally, keep exactly the same meaning and content, do not add words from neighbouring lines.'
+    r = tr_gemini(key, model or 'gemini-3.5-flash', [srcline], LANGS.get(target, target), ctx, notes, before, after,
                   opts.get('pronoun', 'auto'), opts.get('style', 'natural'), opts.get('glossary', ''))[0]
     segs[i]['tgt'] = r; put_segs(j, segs)
     return r
