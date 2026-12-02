@@ -305,6 +305,25 @@ def explain_key_error(svc, e):
 
 LANGS = {'vi': 'Vietnamese', 'en': 'English', 'ja': 'Japanese', 'ko': 'Korean', 'zh-CN': 'Simplified Chinese', 'fr': 'French', 'th': 'Thai'}
 
+def fix_breaks(segs):
+    """If a line ends mid-sentence, move its dangling tail (after the last . ! ? or , ;) to the start of the next line."""
+    END = re.compile(r'[.!?…。！？]["”’)\]]*$')
+    n = 0
+    for i in range(len(segs) - 1):
+        a = (segs[i].get('tgt') or '').strip(); b = (segs[i + 1].get('tgt') or '').strip()
+        if not a or not b or END.search(a): continue
+        cut = -1
+        for m in re.finditer(r'[.!?…。！？]["”’)\]]*\s+', a): cut = m.end()
+        if cut < 0:
+            for m in re.finditer(r'[,;:，；：]\s+', a): cut = m.end()
+        if cut <= 0: continue
+        tail = a[cut:].strip()
+        if not tail or len(tail) > len(a) * 0.6: continue
+        segs[i]['tgt'] = a[:cut].strip()
+        segs[i + 1]['tgt'] = tail + ' ' + (b[0].lower() + b[1:] if b[:1].isupper() and not b[:2].isupper() else b)
+        n += 1
+    return n
+
 def do_translate(j, key, provider, model, target, context, only_empty, opts=None):
     opts = opts or {}
     segs = get_segs(j)
@@ -353,7 +372,8 @@ def do_translate(j, key, provider, model, target, context, only_empty, opts=None
         put_segs(j, segs)
         status(j, progress=5 + int((b + len(part)) / max(1, len(idx)) * 95),
                msg=f'Bước 2/2: đã dịch {b + len(part)}/{len(idx)} câu ({used})')
-    status(j, step='translated', progress=100, msg=f'Dịch xong bằng {"Gemini (có đọc ngữ cảnh)" if used == "gemini" else "Cloud Translation"}')
+    nfix = fix_breaks(segs); put_segs(j, segs)
+    status(j, step='translated', progress=100, msg=(f'Đã nối lại {nfix} câu bị cắt giữa chừng. ' if nfix else '') + f'Dịch xong bằng {"Gemini (có đọc ngữ cảnh)" if used == "gemini" else "Cloud Translation"}')
 
 def translate_one(j, key, model, target, i, hint, opts):
     segs = get_segs(j); m = meta(j)
@@ -841,6 +861,11 @@ def translate(j):
     ok = run_bg(j, do_translate, key, d.get('provider', 'auto'), d.get('model') or c.get('model'),
                 d.get('target', 'vi'), d.get('context', ''), d.get('onlyEmpty', False), d)
     return jsonify({'ok': ok})
+
+@app.post('/api/job/<j>/fix-breaks')
+def fix_breaks_route(j):
+    jdir(j); s = get_segs(j); n = fix_breaks(s); put_segs(j, s)
+    return jsonify({'ok': True, 'n': n})
 
 @app.post('/api/job/<j>/translate-one')
 def translate_one_route(j):

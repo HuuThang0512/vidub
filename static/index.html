@@ -104,6 +104,7 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
     <h2><span class="n">3</span> Bảng phụ đề — sửa trực tiếp, bấm thời gian để tua</h2>
     <div class="row">
       <button onclick="saveSegs()" id="btnSave" disabled>💾 Lưu chỉnh sửa</button>
+      <button onclick="fixBreaks()" title="Câu nào bị cắt ngang thì chuyển phần thừa sang dòng sau">✂ Nối câu bị cắt</button>
       <span class="muted" id="segInfo"></span>
     </div>
     <div class="tbl"><table><thead><tr><th>Lúc</th><th>Gốc</th><th>Bản dịch (sửa được)</th></tr></thead><tbody id="segBody"><tr><td colspan=3 class="muted">Chưa có dữ liệu</td></tr></tbody></table></div>
@@ -432,6 +433,7 @@ async function retr(i,ev){
   catch(e){$('stMsg').innerHTML='<span class="err">⚠ '+esc(e.message)+'</span>'}
   if(btn){btn.disabled=false;btn.textContent='↻'}
 }
+async function fixBreaks(){if(dirty)await saveSegs();const r=await post(`/api/job/${JOB}/fix-breaks`);await refresh(true);$('segInfo').textContent=r.n?`Đã nối lại ${r.n} câu bị cắt ✓`:'Không còn câu nào bị cắt'}
 async function translate_(onlyEmpty){
   if(dirty)await saveSegs();
   try{await post(`/api/job/${JOB}/translate`,{...trOpts(),provider:$('prov').value,onlyEmpty:!!onlyEmpty});refresh()}
