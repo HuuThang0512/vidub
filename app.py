@@ -743,7 +743,7 @@ def do_render(j, opt):
     maxspeed = float(opt.get('maxSpeed', 1.6)); dub = opt.get('dub', True)
     tdir = os.path.join(d, 'tts'); os.makedirs(tdir, exist_ok=True)
     SR = 24000
-    items = []
+    items = []; spans = []
     if dub:
         buf = array.array('h', bytes(2 * int((total + 2) * SR)))
         # Group lines that belong to the SAME sentence into one speech unit, so a sentence that the
@@ -783,6 +783,7 @@ def do_render(j, opt):
             off = int(start * SR); n = min(len(pcm), len(buf) - off)
             if n > 0: buf[off:off + n] = pcm[:n]
             spoken = d0 / sp
+            spans.append((start, start + spoken))
             # subtitles: each line shown while ITS part of the sentence is being spoken (split by text length)
             uend = min(nxt - 0.05, start + max(last['end'] - start, spoken))
             lens = [max(1, len(segs[k]['tgt'])) for k in idxs]; tot = sum(lens); x = start; sx = start
@@ -819,15 +820,23 @@ def do_render(j, opt):
         if has_a and bgv > 0: parts.append(f'[0:a]volume={bgv}[bg]'); mixin.append('[bg]')
         if dub:
             cmd += ['-i', 'voice.wav']; vi = n; n += 1
-            parts.append(f'[{vi}:a]volume={vv},asplit=2[vo][vk]' if use_music and mo.get('duck', True) else f'[{vi}:a]volume={vv}[vo]')
+            parts.append(f'[{vi}:a]volume={vv}[vo]')
             mixin.append('[vo]')
         if use_music:
             cmd += ['-stream_loop', '-1', '-i', mus]; mi = n; n += 1
             mv = float(mo.get('volume', 25)) / 100
-            parts.append(f'[{mi}:a]aresample=44100,volume={mv},afade=t=out:st={max(0, total - 3):.2f}:d=3[mu0]')
-            if dub and mo.get('duck', True):
-                parts.append('[mu0][vk]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[mu]')
-            else: parts.append('[mu0]anull[mu]')
+            # gain envelope: duck to 30% while the voice speaks (0.25 s ramps), fade out over the last 3 s
+            dk = '1'
+            if dub and mo.get('duck', True) and spans:
+                merged = []
+                for a_, b_ in sorted(spans):
+                    if merged and a_ - merged[-1][1] < 0.6: merged[-1][1] = max(merged[-1][1], b_)
+                    else: merged.append([a_, b_])
+                ins = '+'.join(f'clip(min((t-{a_ - .25:.2f})/0.25,({b_ + .25:.2f}-t)/0.25),0,1)' for a_, b_ in merged[:300])
+                dk = f'(1-0.7*min(1,{ins}))'
+            fo = f'clip(({total:.2f}-t)/3,0,1)'
+            with open(os.path.join(d, 'music_gain.txt'), 'w') as gf: gf.write(f"volume='{mv}*{dk}*{fo}':eval=frame")
+            parts.append(f'[{mi}:a]aresample=44100,asetpts=N/SR/TB,volume=volume=\'{mv}*{dk}*{fo}\':eval=frame[mu]')
             mixin.append('[mu]')
         parts.append(''.join(mixin) + f'amix=inputs={len(mixin)}:normalize=0:duration=first[aout]')
         cmd += ['-filter_complex', ';'.join(parts), '-map', '0:v', '-map', '[aout]', '-t', f'{total:.3f}']
