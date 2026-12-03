@@ -61,9 +61,10 @@ if (-not $env:VIDUB_NO_SHORTCUT) {
 $desk = [Environment]::GetFolderPath('Desktop')
 $ws = New-Object -ComObject WScript.Shell
 $lnk = $ws.CreateShortcut("$desk\ViDub.lnk")
-$lnk.TargetPath = "$Root\ViDub.vbs"
+if (-not (Test-Path "$Root\ViDub.exe")) { & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /win32icon:"$Root\vidub.ico" /out:"$Root\ViDub.exe" "$Root\launcher.cs" }
+$lnk.TargetPath = "$Root\ViDub.exe"
 $lnk.WorkingDirectory = $Root
-$lnk.IconLocation = "$env:SystemRoot\System32\imageres.dll,18"
+$lnk.IconLocation = "$Root\ViDub.exe,0"
 $lnk.Save()
 $sm = [Environment]::GetFolderPath('Programs'); Copy-Item "$desk\ViDub.lnk" "$sm\ViDub.lnk" -Force
 }
