@@ -809,10 +809,28 @@ def do_render(j, opt):
     status(j, progress=82, msg='Đang ghép video (bước cuối)...')
     bgv = float(opt.get('bgVolume', 15)) / 100; vv = float(opt.get('voiceVolume', 100)) / 100
     cmd = ['ffmpeg', '-v', 'error', '-y', '-i', 'input.mp4']
-    if dub:
-        cmd += ['-i', 'voice.wav', '-filter_complex',
-                f'[0:a]volume={bgv}[bg];[1:a]volume={vv}[vo];[bg][vo]amix=inputs=2:normalize=0:duration=first[aout]',
-                '-map', '0:v', '-map', '[aout]']
+    mus = next((f for f in os.listdir(d) if f.startswith('music.')), None)
+    mo = opt.get('music') or {}
+    use_music = bool(mus) and mo.get('on')
+    has_a = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0',
+                            os.path.join(d, 'input.mp4')], capture_output=True, text=True).stdout.strip() != ''
+    if dub or use_music:
+        parts, mixin, n = [], [], 1
+        if has_a and bgv > 0: parts.append(f'[0:a]volume={bgv}[bg]'); mixin.append('[bg]')
+        if dub:
+            cmd += ['-i', 'voice.wav']; vi = n; n += 1
+            parts.append(f'[{vi}:a]volume={vv},asplit=2[vo][vk]' if use_music and mo.get('duck', True) else f'[{vi}:a]volume={vv}[vo]')
+            mixin.append('[vo]')
+        if use_music:
+            cmd += ['-stream_loop', '-1', '-i', mus]; mi = n; n += 1
+            mv = float(mo.get('volume', 25)) / 100
+            parts.append(f'[{mi}:a]aresample=44100,volume={mv},afade=t=out:st={max(0, total - 3):.2f}:d=3[mu0]')
+            if dub and mo.get('duck', True):
+                parts.append('[mu0][vk]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[mu]')
+            else: parts.append('[mu0]anull[mu]')
+            mixin.append('[mu]')
+        parts.append(''.join(mixin) + f'amix=inputs={len(mixin)}:normalize=0:duration=first[aout]')
+        cmd += ['-filter_complex', ';'.join(parts), '-map', '0:v', '-map', '[aout]', '-t', f'{total:.3f}']
     else:
         cmd += ['-map', '0:v', '-map', '0:a?']
     vf = blur_vf(opt, h) + reframe_vf(opt, w, h) + ('ass=subs.ass' if burn else '')
@@ -938,6 +956,16 @@ def translate(j):
     ok = run_bg(j, do_translate, key, d.get('provider', 'auto'), d.get('model') or c.get('model'),
                 d.get('target', 'vi'), d.get('context', ''), d.get('onlyEmpty', False), d)
     return jsonify({'ok': ok})
+
+@app.post('/api/job/<j>/music')
+def upload_music(j):
+    d = jdir(j); f = request.files.get('file')
+    for x in os.listdir(d):
+        if x.startswith('music.'): os.remove(os.path.join(d, x))
+    if not f: return jsonify({'ok': True, 'name': None})
+    ext = os.path.splitext(f.filename)[1].lower() or '.mp3'
+    f.save(os.path.join(d, 'music' + ext)); meta(j, music=f.filename)
+    return jsonify({'ok': True, 'name': f.filename})
 
 @app.post('/api/job/<j>/fix-breaks')
 def fix_breaks_route(j):
