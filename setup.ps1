@@ -65,6 +65,7 @@ $lnk.TargetPath = "$Root\ViDub.vbs"
 $lnk.WorkingDirectory = $Root
 $lnk.IconLocation = "$env:SystemRoot\System32\imageres.dll,18"
 $lnk.Save()
+$sm = [Environment]::GetFolderPath('Programs'); Copy-Item "$desk\ViDub.lnk" "$sm\ViDub.lnk" -Force
 }
 
 Write-Host ""
