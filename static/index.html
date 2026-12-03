@@ -93,6 +93,7 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
     <div class="stage" id="stage">
       <video id="vid" controls></video>
       <img id="frame" class="hide">
+      <div id="cropShade" class="hide" style="position:absolute;pointer-events:none;box-shadow:0 0 0 9999px rgba(0,0,0,.6);outline:2px dashed var(--acc)"></div>
       <div id="blurBand" class="hide" style="position:absolute;left:0;right:0;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);outline:1px dashed rgba(255,122,69,.7);pointer-events:none"></div>
       <div class="ov" id="ov"><span id="ovText">Phụ đề xem thử sẽ hiện ở đây</span></div>
     </div>
@@ -274,6 +275,15 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
       <label class="chk"><input type="checkbox" id="burn" checked> In phụ đề vào hình</label>
     </div>
     <div class="row">
+      <label class="chk"><input type="checkbox" id="cropOn"> ✂ Cắt bớt mép video (bỏ phụ đề gốc, logo…)</label>
+    </div>
+    <div class="row hide" id="cropBox">
+      <div class="f"><label>Cắt dưới <span class="val" id="cbV"></span></label><input type="range" id="cropBottom" min="0" max="40" step="0.5" value="12"></div>
+      <div class="f"><label>Cắt trên <span class="val" id="ctV"></span></label><input type="range" id="cropTop" min="0" max="40" step="0.5" value="0"></div>
+      <div class="f"><label>Cắt trái <span class="val" id="clV"></span></label><input type="range" id="cropLeft" min="0" max="40" step="0.5" value="0"></div>
+      <div class="f"><label>Cắt phải <span class="val" id="crV"></span></label><input type="range" id="cropRight" min="0" max="40" step="0.5" value="0"></div>
+    </div>
+    <div class="row">
       <div class="f"><label>Khung hình</label>
         <select id="aspect"><option value="keep">Giữ nguyên như gốc</option><option value="16:9">16:9 — Ngang (YouTube)</option><option value="9:16">9:16 — Dọc (TikTok, Reels, Shorts)</option><option value="1:1">1:1 — Vuông</option><option value="4:5">4:5 — Facebook / Instagram</option></select></div>
       <div class="f" id="fitBox"><label>Cách lấp khung</label>
@@ -300,7 +310,7 @@ const post=(u,b)=>api(u,{method:'POST',body:JSON.stringify(b||{})});
 const fmt=s=>{s=+s;const m=Math.floor(s/60);return m+':'+String(Math.floor(s%60)).padStart(2,'0')};
 
 // ---------- settings persistence ----------
-const SET_IDS=['wModel','wLang','prov','gModel','target','ctx','vLocale','voice','rate','pitch','bgVol','maxSpeed','font','size','color','outlineColor','outlineWidth','shadow','bg','bgOpacity','position','margin','bold','italic','upper','dub','burn','maxChars','maxLines','blurOn','blurBottom','blurHeight','blurStrength','aspect','fit','cropX','pronoun','tstyle','glossary','subMode','hlColor','chunkWords','musOn','musVol','musDuck','rmOn','rmDrums','rmOther'];
+const SET_IDS=['wModel','wLang','prov','gModel','target','ctx','vLocale','voice','rate','pitch','bgVol','maxSpeed','font','size','color','outlineColor','outlineWidth','shadow','bg','bgOpacity','position','margin','bold','italic','upper','dub','burn','maxChars','maxLines','blurOn','blurBottom','blurHeight','blurStrength','aspect','fit','cropX','pronoun','tstyle','glossary','subMode','hlColor','chunkWords','musOn','musVol','musDuck','rmOn','rmDrums','rmOther','cropOn','cropBottom','cropTop','cropLeft','cropRight'];
 function saveSettings(){const o={mode:MODE};SET_IDS.forEach(i=>{const e=$(i);o[i]=e.type=='checkbox'?e.checked:e.value});localStorage.vidub=JSON.stringify(o)}
 function loadSettings(){try{const o=JSON.parse(localStorage.vidub||'{}');SET_IDS.forEach(i=>{if(o[i]===undefined)return;const e=$(i);if(e.type=='checkbox')e.checked=o[i];else if(e.tagName=='SELECT'&&![...e.options].some(x=>x.value==o[i])){const op=new Option(o[i],o[i]);e.add(op);e.value=o[i]}else e.value=o[i]});if(o.mode)setMode(o.mode,true)}catch(e){}}
 
@@ -314,6 +324,7 @@ function setOv(txt,frac){
     el.innerHTML=w.map((x,i)=>i==n-1?`<span style="color:${hl}">${esc(x)}</span>`:esc(x)).join(' ');return}
   el.innerHTML=w.map((x,i)=>md=='reveal'?(i<n?esc(x):`<span style="opacity:0">${esc(x)}</span>`):(i<n?`<span style="color:${hl}">${esc(x)}</span>`:esc(x))).join(' ');
 }
+function cropOpt(){return{on:$('cropOn').checked,bottom:+$('cropBottom').value,top:+$('cropTop').value,left:+$('cropLeft').value,right:+$('cropRight').value}}
 function frameOpt(){return{aspect:$('aspect').value,fit:$('fit').value,x:+$('cropX').value}}
 function outAR(){const a=$('aspect').value,src=META.width&&META.height?META.width/META.height:16/9;if(a=='keep')return src;const[p,q]=a.split(':').map(Number);return p/q}
 function blurOpt(){return{on:$('blurOn').checked,bottom:+$('blurBottom').value,height:+$('blurHeight').value,strength:+$('blurStrength').value}}
@@ -340,6 +351,9 @@ function upd(){
   const bo=blurOpt(),band=$('blurBand');band.classList.toggle('hide',!bo.on||$('tabOut').classList.contains('on'));$('blurRow').classList.toggle('hide',!bo.on);
   band.style.height=(bo.height/100*ph)+'px';band.style.bottom='auto';band.style.top=(py0+ph*(1-(bo.bottom+bo.height)/100))+'px';band.style.left=Math.max(0,px0)+'px';band.style.right='auto';band.style.width=Math.min(W,pw)+'px';band.style.backdropFilter=band.style.webkitBackdropFilter=`blur(${bo.strength/3}px)`;
   sp.style.display='inline-block';sp.style.maxWidth=(s.maxChars*px*0.55)+'px';
+  {const co=cropOpt(),sh=$('cropShade');$('cropBox').classList.toggle('hide',!co.on);['cb','ct','cl','cr'].forEach((k,i)=>$(k+'V').textContent=[co.bottom,co.top,co.left,co.right][i]+'%');
+   const show=co.on&&!$('tabOut').classList.contains('on')&&$('aspect').value=='keep';sh.classList.toggle('hide',!show);
+   if(show){sh.style.left=(px0+pw*co.left/100)+'px';sh.style.top=(py0+ph*co.top/100)+'px';sh.style.width=(pw*(1-(co.left+co.right)/100))+'px';sh.style.height=(ph*(1-(co.top+co.bottom)/100))+'px'}}
   const md=$('subMode').value;$('hlBox').classList.toggle('hide',!(md=='karaoke'||md=='chunk'));$('cwBox').classList.toggle('hide',md!='chunk');$('cwV').textContent=$('chunkWords').value;
   $('modeNote').textContent={line:'Hiện nguyên câu như phụ đề thường.',reveal:'Đọc tới chữ nào hiện chữ đó — hợp với video gốc không có phụ đề.',karaoke:'Hiện cả câu, chữ đang được đọc đổi màu.',chunk:'Mỗi lần hiện vài chữ to, chữ đang đọc được tô màu — kiểu TikTok/Reels. Nên tăng cỡ chữ và đặt ở giữa.'}[md];
   if(window._ovTxt!=null)setOv(window._ovTxt,window._ovFrac);
@@ -403,7 +417,7 @@ function showTab(t){
 }
 async function realPreview(){
   const txt=$('ovText').textContent;$('stMsg').textContent='Đang render khung hình thật...';
-  const r=await fetch(`/api/job/${JOB}/preview`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({time:$('vid').currentTime||1,text:txt,style:style(),blur:blurOpt(),frame:frameOpt()})});
+  const r=await fetch(`/api/job/${JOB}/preview`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({time:$('vid').currentTime||1,text:txt,style:style(),blur:blurOpt(),frame:frameOpt(),crop:cropOpt()})});
   if(!r.ok){$('stMsg').innerHTML='<span class="err">Lỗi render preview</span>';return}
   $('frame').src=URL.createObjectURL(await r.blob());$('frame').classList.remove('hide');$('vid').classList.add('hide');$('ov').classList.add('hide');
   $('stMsg').textContent='Đây là khung hình thật (bấm tab "Video gốc" để quay lại).';
@@ -496,7 +510,7 @@ async function sample(){
 // ---------- render ----------
 async function render(){
   if(dirty)await saveSegs();window._rendering=true;
-  await post(`/api/job/${JOB}/render`,{voice:$('voice').value,rate:+$('rate').value,pitch:+$('pitch').value,bgVolume:+$('bgVol').value,maxSpeed:+$('maxSpeed').value,dub:$('dub').checked,burn:$('burn').checked,style:style(),blur:blurOpt(),frame:frameOpt(),removeMusic:{on:$('rmOn').checked,drums:+$('rmDrums').value,other:+$('rmOther').value},music:{on:$('musOn').checked,volume:+$('musVol').value,duck:$('musDuck').checked}});
+  await post(`/api/job/${JOB}/render`,{voice:$('voice').value,rate:+$('rate').value,pitch:+$('pitch').value,bgVolume:+$('bgVol').value,maxSpeed:+$('maxSpeed').value,dub:$('dub').checked,burn:$('burn').checked,style:style(),blur:blurOpt(),frame:frameOpt(),crop:cropOpt(),removeMusic:{on:$('rmOn').checked,drums:+$('rmDrums').value,other:+$('rmOther').value},music:{on:$('musOn').checked,volume:+$('musVol').value,duck:$('musDuck').checked}});
   refresh();
 }
 

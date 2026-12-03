@@ -655,6 +655,19 @@ def reframe_vf(opt, w, h):
             f"crop={W_ // 4 // 2 * 2}:{H_ // 4 // 2 * 2},boxblur=10:2,scale={W_}:{H_},eq=brightness=-0.08[rbg];"
             f"[rf1]scale={W_}:{H_}:force_original_aspect_ratio=decrease[rfg];[rbg][rfg]overlay=(W-w)/2:(H-h)/2,setsar=1,")
 
+def crop_box(opt, w, h):
+    c = opt.get('crop') or {}
+    if not c.get('on'): return None
+    g = lambda k: max(0.0, min(45.0, float(c.get(k, 0)))) / 100
+    l, r, t_, b = int(w * g('left')) // 2 * 2, int(w * g('right')) // 2 * 2, int(h * g('top')) // 2 * 2, int(h * g('bottom')) // 2 * 2
+    cw, ch = (w - l - r) // 2 * 2, (h - t_ - b) // 2 * 2
+    if cw < 64 or ch < 64 or (l, r, t_, b) == (0, 0, 0, 0): return None
+    return l, t_, cw, ch
+
+def crop_vf(opt, w, h):
+    bx = crop_box(opt, w, h)
+    return f'crop={bx[2]}:{bx[3]}:{bx[0]}:{bx[1]},' if bx else ''
+
 def blur_vf(opt, vh):
     bl = opt.get('blur') or {}
     if not bl.get('on'): return ''
@@ -737,7 +750,8 @@ def tts(text, out, voice, rate, pitch, on_wait=None, cancel=None):
 def do_render(j, opt):
     d = jdir(j); segs = [s for s in get_segs(j) if (s.get('tgt') or '').strip()]
     if not segs: raise RuntimeError('Chưa có câu nào được dịch')
-    src = os.path.join(d, 'input.mp4'); total, w, h = probe(src)
+    src = os.path.join(d, 'input.mp4'); total, w0, h0 = probe(src)
+    _bx = crop_box(opt, w0, h0); w, h = (_bx[2], _bx[3]) if _bx else (w0, h0)
     voice = opt.get('voice', 'vi-VN-NamMinhNeural')
     rate = f"{int(opt.get('rate', 0)):+d}%"; pitch = f"{int(opt.get('pitch', 0)):+d}Hz"
     maxspeed = float(opt.get('maxSpeed', 1.6)); dub = opt.get('dub', True)
@@ -855,7 +869,7 @@ def do_render(j, opt):
         cmd += ['-filter_complex', ';'.join(parts), '-map', '0:v', '-map', '[aout]', '-t', f'{total:.3f}']
     else:
         cmd += ['-map', '0:v', '-map', '0:a?']
-    vf = blur_vf(opt, h) + reframe_vf(opt, w, h) + ('ass=subs.ass' if burn else '')
+    vf = blur_vf(opt, h0) + crop_vf(opt, w0, h0) + reframe_vf(opt, w, h) + ('ass=subs.ass' if burn else '')
     vf = vf.rstrip(',')
     if vf: cmd += ['-vf', vf, '-c:v', 'libx264', '-crf', '21', '-preset', 'fast']
     else: cmd += ['-c:v', 'copy']
@@ -1057,10 +1071,11 @@ def preview(j):
     ass = os.path.join(d, 'preview.ass')
     st = body.get('style', {})
     first = split_sub(text, int(st.get('maxChars', 42)) * int(st.get('maxLines', 2)))[0]
-    OW, OH = frame_dims(body, m['width'], m['height'])
+    _bx = crop_box(body, m['width'], m['height']); cw_, ch_ = (_bx[2], _bx[3]) if _bx else (m['width'], m['height'])
+    OW, OH = frame_dims(body, cw_, ch_)
     build_ass(ass, [(0, 100, first, -2.0, 2.0)], st, OW, OH)
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(t), '-i', 'input.mp4', '-frames:v', '1', '-vf',
-                    'setpts=PTS-STARTPTS,' + blur_vf(body, m['height']) + reframe_vf(body, m['width'], m['height']) + 'ass=preview.ass', 'preview.jpg'], cwd=d, check=True)
+                    'setpts=PTS-STARTPTS,' + blur_vf(body, m['height']) + crop_vf(body, m['width'], m['height']) + reframe_vf(body, cw_, ch_) + 'ass=preview.ass', 'preview.jpg'], cwd=d, check=True)
     return send_file(os.path.join(d, 'preview.jpg'), mimetype='image/jpeg', max_age=0)
 
 @app.get('/api/job/<j>/file/<name>')
