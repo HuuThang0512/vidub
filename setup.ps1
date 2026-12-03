@@ -53,6 +53,9 @@ $env:PATH = "$Root\tools\ffmpeg\bin;$env:PATH"
 & "$Root\.venv\Scripts\python.exe" -c "import sys; sys.path.insert(0, r'$Root'); import app; app.check=lambda j: None; app.status=lambda j, **k: None; p=app.local_whisper('setup','small'); from faster_whisper import WhisperModel; WhisperModel(p, device='cpu', compute_type='int8'); print('  Whisper OK')"
 & "$Root\.venv\Scripts\python.exe" -c "import sys; sys.path.insert(0, r'$Root'); import engine_vieneu as e; print('  VieNeu OK -', len(e.list_voices()), 'giong')"
 
+Write-Host '  Tai model tach nhac...'
+& "$Root\.venv\Scripts\python.exe" -c "from demucs.pretrained import get_model; get_model('htdemucs'); print('  Tach nhac OK')"
+
 # Desktop shortcut (skip with VIDUB_NO_SHORTCUT=1, used for testing)
 if (-not $env:VIDUB_NO_SHORTCUT) {
 $desk = [Environment]::GetFolderPath('Desktop')

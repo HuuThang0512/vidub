@@ -822,7 +822,7 @@ def do_render(j, opt):
         cw = os.path.join(d, f'clean_{int(kd*100)}_{int(ko*100)}.wav')
         if not os.path.exists(cw):
             import separate
-            status(j, progress=81, msg='Đang tách bỏ nhạc gốc, giữ tiếng động (mất khoảng 2/3 thời lượng video)...')
+            status(j, progress=81, msg='Đang chuẩn bị model tách nhạc (lần đầu tải ~80MB, có thể mất vài phút)...')
             separate.separate(os.path.join(d, 'input.mp4'), cw + '.tmp.wav', kd, ko,
                               progress=lambda f: status(j, msg=f'Đang tách bỏ nhạc gốc... {int(f * 100)}%'),
                               cancel=lambda: check(j))
