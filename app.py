@@ -102,9 +102,10 @@ def do_transcribe(j, model_size, lang):
     wav = os.path.join(d, 'audio16k.wav')
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', os.path.join(d, 'input.mp4'), '-ac', '1', '-ar', '16000', wav], check=True)
     total = dur(wav)
-    status(j, msg=f'Đang tải model Whisper "{model_size}" (lần đầu sẽ tải về, hơi lâu)...')
+    status(j, msg=f'Đang chuẩn bị model Whisper "{model_size}"...')
     from faster_whisper import WhisperModel
     key = model_size
+    model_size = local_whisper(j, model_size)
     if key not in WHISPER:
         try:
             mm = WhisperModel(model_size, device='cuda', compute_type='float16')
@@ -137,6 +138,60 @@ def do_transcribe(j, model_size, lang):
     out = [{'start': round(a, 2), 'end': round(b, 2), 'src': t.strip(), 'tgt': ''} for a, b, t in cues if t.strip()]
     put_segs(j, out); meta(j, src_lang=info.language)
     status(j, step='transcribed', progress=100, msg=f'Xong: {len(out)} câu (ngôn ngữ: {info.language})')
+
+WFILES = ('config.json', 'tokenizer.json', 'vocabulary.txt', 'model.bin')
+MIRRORS = ('https://huggingface.co', 'https://hf-mirror.com')
+
+def local_whisper(j, name):
+    """Return a local folder with the Whisper model, downloading it (resumable, fastest mirror, with progress) if needed."""
+    import urllib.request
+    d = os.path.join(ROOT, 'models', f'faster-whisper-{name}')
+    if all(os.path.exists(os.path.join(d, f)) for f in WFILES) and not os.path.exists(os.path.join(d, 'model.bin.part')):
+        return d
+    os.makedirs(d, exist_ok=True)
+    def speed(base):  # bytes received in 4 s
+        try:
+            req = urllib.request.Request(f'{base}/Systran/faster-whisper-{name}/resolve/main/model.bin', headers={'User-Agent': 'ViDub'})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                t0 = time.time(); n = 0
+                while time.time() - t0 < 4:
+                    c = r.read(65536)
+                    if not c: break
+                    n += len(c)
+                return n
+        except Exception: return 0
+    status(j, msg='Đang chọn máy chủ tải model nhanh nhất...')
+    base = max(MIRRORS, key=speed)
+    for f in WFILES:
+        out = os.path.join(d, f)
+        if os.path.exists(out): continue
+        part = out + '.part'
+        for attempt in range(6):
+            check(j)
+            try:
+                have = os.path.getsize(part) if os.path.exists(part) else 0
+                req = urllib.request.Request(f'{base}/Systran/faster-whisper-{name}/resolve/main/{f}',
+                                             headers={'User-Agent': 'ViDub', **({'Range': f'bytes={have}-'} if have else {})})
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    total = have + int(r.headers.get('Content-Length') or 0)
+                    if have and r.status != 206: have = 0; open(part, 'wb').close()
+                    with open(part, 'ab') as fo:
+                        t0 = time.time(); got = 0
+                        while True:
+                            check(j)
+                            c = r.read(1 << 20)
+                            if not c: break
+                            fo.write(c); got += len(c)
+                            if f == 'model.bin' and total:
+                                sp = got / max(0.1, time.time() - t0) / 1e6
+                                status(j, progress=int((have + got) / total * 100),
+                                       msg=f'Đang tải model Whisper "{name}" (chỉ lần đầu): {(have + got) / 1e6:,.0f}/{total / 1e6:,.0f} MB · {sp:.1f} MB/s')
+                os.replace(part, out); break
+            except Cancelled: raise
+            except Exception as e:
+                if attempt == 5: raise RuntimeError(f'Không tải được model Whisper: {e}')
+                time.sleep(3)
+    return d
 
 # ---------------- 2. translate ----------------
 def gclient(key, timeout_ms=180000):
