@@ -4,3 +4,5 @@ google-genai>=1.0
 requests>=2.31
 edge-tts>=7.0
 vieneu>=3.8
+demucs>=4.0
+soundfile>=0.12

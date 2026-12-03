@@ -815,9 +815,22 @@ def do_render(j, opt):
     use_music = bool(mus) and mo.get('on')
     has_a = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0',
                             os.path.join(d, 'input.mp4')], capture_output=True, text=True).stdout.strip() != ''
-    if dub or use_music:
-        parts, mixin, n = [], [], 1
-        if has_a and bgv > 0: parts.append(f'[0:a]volume={bgv}[bg]'); mixin.append('[bg]')
+    rm = opt.get('removeMusic') or {}
+    src_a = '0:a'; n0 = 1
+    if has_a and rm.get('on') and bgv > 0:
+        kd = float(rm.get('drums', 60)) / 100; ko = float(rm.get('other', 35)) / 100
+        cw = os.path.join(d, f'clean_{int(kd*100)}_{int(ko*100)}.wav')
+        if not os.path.exists(cw):
+            import separate
+            status(j, progress=81, msg='Đang tách bỏ nhạc gốc, giữ tiếng động (mất khoảng 2/3 thời lượng video)...')
+            separate.separate(os.path.join(d, 'input.mp4'), cw + '.tmp.wav', kd, ko,
+                              progress=lambda f: status(j, msg=f'Đang tách bỏ nhạc gốc... {int(f * 100)}%'),
+                              cancel=lambda: check(j))
+            os.replace(cw + '.tmp.wav', cw)
+        cmd += ['-i', os.path.basename(cw)]; src_a = '1:a'; n0 = 2
+    if dub or use_music or src_a != '0:a':
+        parts, mixin, n = [], [], n0
+        if has_a and bgv > 0: parts.append(f'[{src_a}]volume={bgv}[bg]'); mixin.append('[bg]')
         if dub:
             cmd += ['-i', 'voice.wav']; vi = n; n += 1
             parts.append(f'[{vi}:a]volume={vv}[vo]')

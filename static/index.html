@@ -183,6 +183,14 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
       <div class="f"><label>Âm lượng tiếng gốc <span class="val" id="bgV"></span></label><input type="range" id="bgVol" min="0" max="100" value="15"></div>
     </div>
     <div class="row">
+      <label class="chk"><input type="checkbox" id="rmOn"> 🎚 Bỏ nhạc gốc, giữ tiếng động</label>
+    </div>
+    <div class="row hide" id="rmRow">
+      <div class="f"><label>Giữ tiếng gõ/chặt <span class="val" id="rdV"></span></label><input type="range" id="rmDrums" min="0" max="100" step="5" value="60"></div>
+      <div class="f"><label>Giữ tiếng nền khác <span class="val" id="roV"></span></label><input type="range" id="rmOther" min="0" max="100" step="5" value="35"></div>
+    </div>
+    <p class="muted hide" id="rmNote" style="margin:-4px 0 10px">AI tách nhạc ra khỏi tiếng gốc (chạy trên máy, mất khoảng 2/3 thời lượng video, lần đầu tải thêm ~80MB). Kéo 2 thanh xuống thấp nếu còn sót nhạc, kéo lên nếu mất tiếng động. Nhớ để "Âm lượng tiếng gốc" lớn hơn 0%.</p>
+    <div class="row">
       <label class="chk"><input type="checkbox" id="musOn"> 🎵 Chèn nhạc nền riêng</label>
       <span class="muted" id="musName"></span>
     </div>
@@ -292,7 +300,7 @@ const post=(u,b)=>api(u,{method:'POST',body:JSON.stringify(b||{})});
 const fmt=s=>{s=+s;const m=Math.floor(s/60);return m+':'+String(Math.floor(s%60)).padStart(2,'0')};
 
 // ---------- settings persistence ----------
-const SET_IDS=['wModel','wLang','prov','gModel','target','ctx','vLocale','voice','rate','pitch','bgVol','maxSpeed','font','size','color','outlineColor','outlineWidth','shadow','bg','bgOpacity','position','margin','bold','italic','upper','dub','burn','maxChars','maxLines','blurOn','blurBottom','blurHeight','blurStrength','aspect','fit','cropX','pronoun','tstyle','glossary','subMode','hlColor','chunkWords','musOn','musVol','musDuck'];
+const SET_IDS=['wModel','wLang','prov','gModel','target','ctx','vLocale','voice','rate','pitch','bgVol','maxSpeed','font','size','color','outlineColor','outlineWidth','shadow','bg','bgOpacity','position','margin','bold','italic','upper','dub','burn','maxChars','maxLines','blurOn','blurBottom','blurHeight','blurStrength','aspect','fit','cropX','pronoun','tstyle','glossary','subMode','hlColor','chunkWords','musOn','musVol','musDuck','rmOn','rmDrums','rmOther'];
 function saveSettings(){const o={mode:MODE};SET_IDS.forEach(i=>{const e=$(i);o[i]=e.type=='checkbox'?e.checked:e.value});localStorage.vidub=JSON.stringify(o)}
 function loadSettings(){try{const o=JSON.parse(localStorage.vidub||'{}');SET_IDS.forEach(i=>{if(o[i]===undefined)return;const e=$(i);if(e.type=='checkbox')e.checked=o[i];else if(e.tagName=='SELECT'&&![...e.options].some(x=>x.value==o[i])){const op=new Option(o[i],o[i]);e.add(op);e.value=o[i]}else e.value=o[i]});if(o.mode)setMode(o.mode,true)}catch(e){}}
 
@@ -335,6 +343,7 @@ function upd(){
   const md=$('subMode').value;$('hlBox').classList.toggle('hide',!(md=='karaoke'||md=='chunk'));$('cwBox').classList.toggle('hide',md!='chunk');$('cwV').textContent=$('chunkWords').value;
   $('modeNote').textContent={line:'Hiện nguyên câu như phụ đề thường.',reveal:'Đọc tới chữ nào hiện chữ đó — hợp với video gốc không có phụ đề.',karaoke:'Hiện cả câu, chữ đang được đọc đổi màu.',chunk:'Mỗi lần hiện vài chữ to, chữ đang đọc được tô màu — kiểu TikTok/Reels. Nên tăng cỡ chữ và đặt ở giữa.'}[md];
   if(window._ovTxt!=null)setOv(window._ovTxt,window._ovFrac);
+  const rmo=$('rmOn').checked;$('rmRow').classList.toggle('hide',!rmo);$('rmNote').classList.toggle('hide',!rmo);$('rdV').textContent=$('rmDrums').value+'%';$('roV').textContent=$('rmOther').value+'%';
   $('musRow').classList.toggle('hide',!$('musOn').checked);$('musNote').classList.toggle('hide',!$('musOn').checked);$('mvV').textContent=$('musVol').value+'%';
   $('mcV').textContent=s.maxChars;$('mlV').textContent=s.maxLines;$('bbV').textContent=bo.bottom+'%';$('bhV').textContent=bo.height+'%';$('bsV').textContent=bo.strength;
   ov.style.top=ov.style.bottom='auto';ov.style.transform='';
@@ -487,7 +496,7 @@ async function sample(){
 // ---------- render ----------
 async function render(){
   if(dirty)await saveSegs();window._rendering=true;
-  await post(`/api/job/${JOB}/render`,{voice:$('voice').value,rate:+$('rate').value,pitch:+$('pitch').value,bgVolume:+$('bgVol').value,maxSpeed:+$('maxSpeed').value,dub:$('dub').checked,burn:$('burn').checked,style:style(),blur:blurOpt(),frame:frameOpt(),music:{on:$('musOn').checked,volume:+$('musVol').value,duck:$('musDuck').checked}});
+  await post(`/api/job/${JOB}/render`,{voice:$('voice').value,rate:+$('rate').value,pitch:+$('pitch').value,bgVolume:+$('bgVol').value,maxSpeed:+$('maxSpeed').value,dub:$('dub').checked,burn:$('burn').checked,style:style(),blur:blurOpt(),frame:frameOpt(),removeMusic:{on:$('rmOn').checked,drums:+$('rmDrums').value,other:+$('rmOther').value},music:{on:$('musOn').checked,volume:+$('musVol').value,duck:$('musDuck').checked}});
   refresh();
 }
 
