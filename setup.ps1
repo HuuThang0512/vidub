@@ -50,7 +50,7 @@ if (-not (Test-Path "$Root\tools\ffmpeg\bin\ffmpeg.exe")) {
 
 Step 5 "Tai san model nhan giong (Whisper small) va giong doc VieNeu"
 $env:PATH = "$Root\tools\ffmpeg\bin;$env:PATH"
-& "$Root\.venv\Scripts\python.exe" -c "from faster_whisper import WhisperModel; WhisperModel('small', device='cpu', compute_type='int8'); print('  Whisper OK')"
+& "$Root\.venv\Scripts\python.exe" -c "import sys; sys.path.insert(0, r'$Root'); import app; app.check=lambda j: None; app.status=lambda j, **k: None; p=app.local_whisper('setup','small'); from faster_whisper import WhisperModel; WhisperModel(p, device='cpu', compute_type='int8'); print('  Whisper OK')"
 & "$Root\.venv\Scripts\python.exe" -c "import sys; sys.path.insert(0, r'$Root'); import engine_vieneu as e; print('  VieNeu OK -', len(e.list_voices()), 'giong')"
 
 # Desktop shortcut (skip with VIDUB_NO_SHORTCUT=1, used for testing)

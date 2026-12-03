@@ -113,7 +113,13 @@ def do_transcribe(j, model_size, lang):
             list(mm.transcribe(np.zeros(32000, dtype=np.float32), language='en')[0])  # generator is lazy: force a real GPU run
             WHISPER[key] = mm
         except Exception:
-            WHISPER[key] = WhisperModel(model_size, device='cpu', compute_type='int8')
+            try: WHISPER[key] = WhisperModel(model_size, device='cpu', compute_type='int8')
+            except Exception:
+                if os.path.isdir(model_size) and model_size.startswith(os.path.join(ROOT, 'models')):
+                    shutil.rmtree(model_size, ignore_errors=True)  # corrupt download -> fetch again
+                    model_size = local_whisper(j, key)
+                    WHISPER[key] = WhisperModel(model_size, device='cpu', compute_type='int8')
+                else: raise
     m = WHISPER[key]
     # decode the 16k mono wav ourselves (avoids PyAV version incompatibilities in faster-whisper)
     import numpy as np
@@ -146,6 +152,11 @@ def local_whisper(j, name):
     """Return a local folder with the Whisper model, downloading it (resumable, fastest mirror, with progress) if needed."""
     import urllib.request
     d = os.path.join(ROOT, 'models', f'faster-whisper-{name}')
+    try:
+        from huggingface_hub import snapshot_download
+        hub = snapshot_download(f'Systran/faster-whisper-{name}', local_files_only=True)
+        if all(os.path.exists(os.path.join(hub, f)) for f in WFILES): return hub
+    except Exception: pass
     if all(os.path.exists(os.path.join(d, f)) for f in WFILES) and not os.path.exists(os.path.join(d, 'model.bin.part')):
         return d
     os.makedirs(d, exist_ok=True)
@@ -186,6 +197,8 @@ def local_whisper(j, name):
                                 sp = got / max(0.1, time.time() - t0) / 1e6
                                 status(j, progress=int((have + got) / total * 100),
                                        msg=f'Đang tải model Whisper "{name}" (chỉ lần đầu): {(have + got) / 1e6:,.0f}/{total / 1e6:,.0f} MB · {sp:.1f} MB/s')
+                if total and os.path.getsize(part) != total:
+                    raise RuntimeError(f'file thiếu ({os.path.getsize(part)}/{total} byte)')
                 os.replace(part, out); break
             except Cancelled: raise
             except Exception as e:
