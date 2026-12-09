@@ -614,7 +614,7 @@ def build_overlay_ass(path, ovs, w, h, t0=None):
             a, b = 0, 100
         x, y = float(o.get('x', .1)) * w, float(o.get('y', .1)) * h
         bw, bh = max(4.0, float(o.get('w', .3)) * w), max(4.0, float(o.get('h', .2)) * h)
-        lines = [l.strip() for l in txt.replace('{', '(').replace('}', ')').split('\n')]
+        lines = [l.strip() for l in txt.replace('\\', '/').replace('{', '(').replace('}', ')').split('\n')]
         n = max(1, len(lines)); longest = max(1, max(len(l) for l in lines))
         auto = min(bh / n / 1.3, bw / longest / 0.55)
         fs = int(max(8, auto * float(o.get('scale', 1))))
@@ -898,6 +898,7 @@ def do_render(j, opt):
         '\n'.join(f'{k + 1}\n{srt_time(a)} --> {srt_time(b)}\n{t}\n' for k, (a, b, t, *_r) in enumerate(items)))
     maxc = int(opt.get('style', {}).get('maxChars', 42)) * int(opt.get('style', {}).get('maxLines', 2))
     items = stabilize(split_items(stabilize(items), maxc), min_dur=0.9)
+    items = [(a, min(b_, total), *r) for a, b_, *r in items if a < total]
     burn = opt.get('burn', True)
     OW, OH = frame_dims(opt, w, h)
     if burn: build_ass(os.path.join(d, 'subs.ass'), items, opt.get('style', {}), OW, OH)
