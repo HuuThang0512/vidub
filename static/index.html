@@ -40,6 +40,11 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .drop.on,.drop:hover{border-color:var(--acc);color:var(--fg)}
 .stage{position:relative;background:#000;border-radius:var(--r);overflow:hidden;aspect-ratio:16/9;container-type:size}
 .stage video,.stage img{width:100%;height:100%;object-fit:contain;display:block}
+#ovLayer{position:absolute;inset:0;pointer-events:none;z-index:3}
+.obox{position:absolute;pointer-events:auto;cursor:move;display:flex;align-items:center;justify-content:center;text-align:center;white-space:pre;line-height:1.3;font-weight:700;outline:1px dashed rgba(255,255,255,.5);overflow:hidden;user-select:none}
+.obox.sel{outline:2px solid var(--acc)}
+.obox .rs{position:absolute;right:0;bottom:0;width:14px;height:14px;background:var(--acc);cursor:nwse-resize;border-radius:3px 0 0 0}
+.otbl td{vertical-align:top;padding:4px}.otbl input[type=number]{width:62px}.otbl tr.sel{background:rgba(255,122,69,.08)}
 .ov{position:absolute;left:6%;right:6%;text-align:center;pointer-events:none;display:flex;justify-content:center}
 .ov span{display:inline;white-space:pre-wrap;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .status{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--mut);min-height:22px}
@@ -95,6 +100,7 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
       <img id="frame" class="hide">
       <div id="cropShade" class="hide" style="position:absolute;pointer-events:none;box-shadow:0 0 0 9999px rgba(0,0,0,.6);outline:2px dashed var(--acc)"></div>
       <div id="blurBand" class="hide" style="position:absolute;left:0;right:0;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);outline:1px dashed rgba(255,122,69,.7);pointer-events:none"></div>
+      <div id="ovLayer"></div>
       <div class="ov" id="ov"><span id="ovText">Phụ đề xem thử sẽ hiện ở đây</span></div>
     </div>
     <div class="status" style="margin-top:10px"><span id="stMsg">Chưa có video.</span></div>
@@ -109,6 +115,16 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
       <span class="muted" id="segInfo"></span>
     </div>
     <div class="tbl"><table><thead><tr><th>Lúc</th><th>Gốc</th><th>Bản dịch (sửa được)</th></tr></thead><tbody id="segBody"><tr><td colspan=3 class="muted">Chưa có dữ liệu</td></tr></tbody></table></div>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">✍</span> Chữ chèn tay — chỉ hiện chữ, không lồng tiếng</h2>
+    <div class="muted" style="margin-bottom:8px">Tua tới đoạn cần chèn (VD: công thức), bấm <b>+ Thêm chữ</b>, gõ nội dung (xuống dòng thoải mái), rồi <b>kéo ô trên video</b> đè lên chữ gốc, kéo góc cam để chỉnh cỡ. Tự lưu.</div>
+    <div class="row">
+      <button onclick="addOv()" id="btnAddOv" disabled>➕ Thêm chữ tại đây</button>
+      <span class="muted" id="ovInfo"></span>
+    </div>
+    <div class="tbl"><table class="otbl"><tbody id="ovBody"><tr><td class="muted">Chưa có chữ chèn tay</td></tr></tbody></table></div>
   </div>
 </div>
 
@@ -341,7 +357,7 @@ function upd(){
   stg.style.background=(changed&&fo.fit=='blur')?'#1b1e25':'#000';
   // where the source picture lands inside the output frame
   const sar=META.width&&META.height?META.width/META.height:16/9;
-  const sc=(changed&&fo.fit=='crop')?Math.max(W/sar,Hs):Math.min(W/sar,Hs);const pw=sc*sar,ph=sc;const px0=(changed&&fo.fit=='crop')?(W-pw)*fo.x/100:(W-pw)/2,py0=(Hs-ph)/2;
+  const sc=(changed&&fo.fit=='crop')?Math.max(W/sar,Hs):Math.min(W/sar,Hs);const pw=sc*sar,ph=sc;const px0=(changed&&fo.fit=='crop')?(W-pw)*fo.x/100:(W-pw)/2,py0=(Hs-ph)/2;window._pic={x:px0,y:py0,w:pw,h:ph};setTimeout(()=>window.drawOvBoxes&&drawOvBoxes(),0);
   const vh=Hs, ref=Math.min(W,Hs);
   const px=s.size/100*ref, k=ref/720;
   sp.style.fontFamily=`"${s.font}",Arial`;sp.style.fontSize=px+'px';sp.style.color=s.color;sp.style.fontWeight=s.bold?700:400;sp.style.fontStyle=s.italic?'italic':'normal';sp.style.textTransform=s.upper?'uppercase':'none';sp.style.lineHeight=1.25;
@@ -415,9 +431,65 @@ function showTab(t){
   if(JOB&&!$('vid').src.includes(t=='out'?'output':'input'))$('vid').src=src;
   $('ov').classList.toggle('hide',t=='out');
 }
+// ---------- manual text overlays ----------
+let OVS=[],ovSel=-1;
+const f2=x=>(+x).toFixed(1);
+async function loadOvs(){try{OVS=JOB?await api(`/api/job/${JOB}/overlays`):[]}catch(e){OVS=[]}ovSel=-1;$('btnAddOv').disabled=!JOB;drawOvList();drawOvBoxes()}
+function addOv(){const t=$('vid').currentTime||0;$('vid').pause();
+  OVS.push({start:+t.toFixed(1),end:+(t+4).toFixed(1),text:'Gõ nội dung ở đây',x:.15,y:.35,w:.7,h:.3,color:'#FFFFFF',bg:'#000000',bgOpacity:.75,scale:1,align:'center'});
+  ovSel=OVS.length-1;drawOvList();ovChanged();setTimeout(()=>{const e=document.querySelector(`#ovBody textarea[data-k="${ovSel}"]`);if(e){e.focus();e.select()}},50)}
+function ovChanged(){$('ovInfo').textContent='Đang lưu...';clearTimeout(window._ovT);window._ovT=setTimeout(saveOvs,500);drawOvBoxes()}
+async function saveOvs(){clearTimeout(window._ovT);if(!JOB)return;await post(`/api/job/${JOB}/overlays`,{overlays:OVS});$('ovInfo').textContent=OVS.length?`${OVS.length} ô chữ · đã lưu ✓`:''}
+function ovSet(k,f,v){OVS[k][f]=v;if(f=='start'||f=='end'){OVS[k][f]=Math.max(0,+v||0)}ovChanged()}
+function ovNow(k,f){OVS[k][f]=+($('vid').currentTime||0).toFixed(1);drawOvList();ovChanged()}
+function ovDel(k){if(!confirm('Xóa ô chữ này?'))return;OVS.splice(k,1);ovSel=-1;drawOvList();ovChanged()}
+function ovGo(k){ovSel=k;showTab('in');$('vid').pause();$('vid').currentTime=OVS[k].start+.05;drawOvList();drawOvBoxes()}
+function drawOvList(){
+  const b=$('ovBody');
+  if(!OVS.length){b.innerHTML='<tr><td class="muted">Chưa có chữ chèn tay</td></tr>';return}
+  b.innerHTML=OVS.map((o,k)=>`<tr class="${k==ovSel?'sel':''}">
+   <td style="white-space:nowrap"><button onclick="ovGo(${k})" title="Tua tới">▶</button><br>
+    <label class="muted">Từ</label> <input type="number" step="0.1" value="${f2(o.start)}" onchange="ovSet(${k},'start',this.value)"><button onclick="ovNow(${k},'start')" title="Lấy thời điểm đang xem">⏱</button><br>
+    <label class="muted">Đến</label> <input type="number" step="0.1" value="${f2(o.end)}" onchange="ovSet(${k},'end',this.value)"><button onclick="ovNow(${k},'end')" title="Lấy thời điểm đang xem">⏱</button></td>
+   <td style="width:100%"><textarea data-k="${k}" rows="4" style="width:100%" oninput="ovSet(${k},'text',this.value)" onfocus="ovSel=${k};drawOvBoxes()">${esc(o.text||'')}</textarea>
+    <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+     <label class="muted">Chữ</label><input type="color" value="${o.color}" oninput="ovSet(${k},'color',this.value)">
+     <label class="muted">Nền</label><input type="color" value="${o.bg}" oninput="ovSet(${k},'bg',this.value)">
+     <label class="muted">Độ đậm nền</label><input type="range" min="0" max="1" step="0.05" value="${o.bgOpacity}" oninput="ovSet(${k},'bgOpacity',+this.value)" style="width:80px">
+     <label class="muted">Cỡ chữ</label><input type="range" min="0.4" max="1.5" step="0.05" value="${o.scale||1}" oninput="ovSet(${k},'scale',+this.value)" style="width:80px">
+     <select onchange="ovSet(${k},'align',this.value)">${[['left','Căn trái'],['center','Căn giữa'],['right','Căn phải']].map(([v,t])=>`<option value="${v}" ${o.align==v?'selected':''}>${t}</option>`).join('')}</select>
+     <button onclick="ovDel(${k})" style="border-color:var(--bad);color:var(--bad)">🗑</button>
+    </div></td></tr>`).join('')
+}
+function drawOvBoxes(){
+  const L=$('ovLayer');if(!L)return;const P=window._pic;
+  if(!P||$('tabOut').classList.contains('on')||!$('frame').classList.contains('hide')){L.innerHTML='';return}
+  const t=$('vid').currentTime||0;L.innerHTML='';
+  OVS.forEach((o,k)=>{
+    if(!((o.start<=t&&t<o.end)||(k==ovSel&&$('vid').paused)))return;
+    const d=document.createElement('div');d.className='obox'+(k==ovSel?' sel':'');
+    const bw=o.w*P.w,bh=o.h*P.h,lines=(o.text||'').split('\n'),n=Math.max(1,lines.length),lg=Math.max(1,...lines.map(l=>l.trim().length));
+    const fs=Math.max(6,Math.min(bh/n/1.3,bw/lg/.55)*(o.scale||1));
+    Object.assign(d.style,{left:P.x+o.x*P.w+'px',top:P.y+o.y*P.h+'px',width:bw+'px',height:bh+'px',fontSize:fs+'px',color:o.color,background:hexA(o.bg,o.bgOpacity),
+      justifyContent:{left:'flex-start',center:'center',right:'flex-end'}[o.align||'center'],textAlign:o.align||'center',padding:'0 '+(o.align=='center'?0:bw*.05)+'px',
+      textShadow:'0 0 2px #000,0 0 2px #000',fontFamily:'Arial'});
+    d.textContent=lines.map(l=>l.trim()).join('\n');
+    const rs=document.createElement('i');rs.className='rs';d.appendChild(rs);
+    d.onpointerdown=e=>{e.preventDefault();e.stopPropagation();ovSel=k;$('vid').pause();const resize=e.target===rs;
+      const sx=e.clientX,sy=e.clientY,o0={...o};d.setPointerCapture(e.pointerId);
+      d.onpointermove=ev=>{const dx=(ev.clientX-sx)/P.w,dy=(ev.clientY-sy)/P.h;
+        if(resize){o.w=Math.min(1-o.x,Math.max(.03,o0.w+dx));o.h=Math.min(1-o.y,Math.max(.03,o0.h+dy))}
+        else{o.x=Math.min(1-o.w,Math.max(0,o0.x+dx));o.y=Math.min(1-o.h,Math.max(0,o0.y+dy))}
+        drawOvBoxes()};
+      d.onpointerup=()=>{d.onpointermove=null;drawOvList();ovChanged()}};
+    L.appendChild(d)});
+}
+$('vid').addEventListener('timeupdate',()=>drawOvBoxes());
+$('vid').addEventListener('seeked',()=>drawOvBoxes());
+window.addEventListener('resize',()=>setTimeout(drawOvBoxes,50));
 async function realPreview(){
   const txt=$('ovText').textContent;$('stMsg').textContent='Đang render khung hình thật...';
-  const r=await fetch(`/api/job/${JOB}/preview`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({time:$('vid').currentTime||1,text:txt,style:style(),blur:blurOpt(),frame:frameOpt(),crop:cropOpt()})});
+  const r=await fetch(`/api/job/${JOB}/preview`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({time:$('vid').currentTime||1,text:txt,overlays:OVS,style:style(),blur:blurOpt(),frame:frameOpt(),crop:cropOpt()})});
   if(!r.ok){$('stMsg').innerHTML='<span class="err">Lỗi render preview</span>';return}
   $('frame').src=URL.createObjectURL(await r.blob());$('frame').classList.remove('hide');$('vid').classList.add('hide');$('ov').classList.add('hide');
   $('stMsg').textContent='Đây là khung hình thật (bấm tab "Video gốc" để quay lại).';
@@ -439,7 +511,7 @@ function upload(f){
   x.onerror=()=>offline();
   x.send(fd);
 }
-async function openJob(id){JOB=id;SEGS=[];localStorage.vidubJob=id;showTab('in');$('vid').src=`/api/job/${id}/file/input.mp4`;await refresh(true);loadJobs()}
+async function openJob(id){JOB=id;SEGS=[];localStorage.vidubJob=id;showTab('in');$('vid').src=`/api/job/${id}/file/input.mp4`;await refresh(true);loadJobs();loadOvs()}
 async function loadJobs(){
   const j=await api('/api/jobs');
   $('jobs').innerHTML=j.slice(0,12).map(x=>`<button class="${x.id==JOB?'on':''}" onclick="openJob('${x.id}')" title="${esc(x.name||'')}">${x.done?'✅ ':''}${esc((x.name||x.id).slice(0,28))}</button>`).join('')+(JOB?` <button onclick="delJob()" title="Xóa dự án đang mở">🗑</button>`:'');
@@ -509,7 +581,7 @@ async function sample(){
 
 // ---------- render ----------
 async function render(){
-  if(dirty)await saveSegs();window._rendering=true;
+  if(dirty)await saveSegs();await saveOvs();window._rendering=true;
   await post(`/api/job/${JOB}/render`,{voice:$('voice').value,rate:+$('rate').value,pitch:+$('pitch').value,bgVolume:+$('bgVol').value,maxSpeed:+$('maxSpeed').value,dub:$('dub').checked,burn:$('burn').checked,style:style(),blur:blurOpt(),frame:frameOpt(),crop:cropOpt(),removeMusic:{on:$('rmOn').checked,drums:+$('rmDrums').value,other:+$('rmOther').value},music:{on:$('musOn').checked,volume:+$('musVol').value,duck:$('musDuck').checked}});
   refresh();
 }

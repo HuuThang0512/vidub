@@ -125,12 +125,21 @@ def do_transcribe(j, model_size, lang):
     import numpy as np
     with wave.open(wav) as wf:
         pcm = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
-    segs_iter, info = m.transcribe(pcm, language=(lang or None), vad_filter=True, word_timestamps=True)
-    words = []
+    segs_iter, info = m.transcribe(pcm, language=(lang or None), vad_filter=True, word_timestamps=True,
+                                   condition_on_previous_text=False, vad_parameters={'min_silence_duration_ms': 500})
+    words = []; prev_txt = None; dropped = 0
     for s in segs_iter:
         check(j)
         status(j, progress=min(99, int(s.end / total * 100)), msg=f'Đang nghe lời thoại... {int(s.end)}s / {int(total)}s')
-        for w in (s.words or []): words.append([w.start, w.end, w.word])
+        txt = (s.text or '').strip()
+        # skip hallucinations: music/noise read as speech, repetition loops, duplicated lines
+        if (s.no_speech_prob > 0.5 and s.avg_logprob < -0.7) or s.avg_logprob < -1.2 \
+                or s.compression_ratio > 2.4 or not txt or txt == prev_txt:
+            dropped += 1; continue
+        prev_txt = txt
+        for w in (s.words or []):
+            if w.end - w.start > 3 and len(w.word.strip()) <= 2: continue  # one char stretched over seconds = bogus
+            words.append([w.start, w.end, w.word])
     # group words into sentence-ish cues
     cues, cur = [], None
     for ws, we, t in words:
@@ -143,7 +152,7 @@ def do_transcribe(j, model_size, lang):
     if cur: cues.append(cur)
     out = [{'start': round(a, 2), 'end': round(b, 2), 'src': t.strip(), 'tgt': ''} for a, b, t in cues if t.strip()]
     put_segs(j, out); meta(j, src_lang=info.language)
-    status(j, step='transcribed', progress=100, msg=f'Xong: {len(out)} câu (ngôn ngữ: {info.language})')
+    status(j, step='transcribed', progress=100, msg=f'Xong: {len(out)} câu (ngôn ngữ: {info.language})' + (f' · bỏ {dropped} đoạn nhiễu' if dropped else ''))
 
 WFILES = ('config.json', 'tokenizer.json', 'vocabulary.txt', 'model.bin')
 MIRRORS = ('https://huggingface.co', 'https://hf-mirror.com')
@@ -586,6 +595,56 @@ def word_events(items, st, mode, hl, base):
         ev.append(f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,,0,0,0,,' + r'\N'.join(out_rows))
     return ev
 
+def ov_path(j): return os.path.join(jdir(j), 'overlays.json')
+def get_ovs(j):
+    p = ov_path(j)
+    return json.load(open(p, encoding='utf-8')) if os.path.exists(p) else []
+
+def build_overlay_ass(path, ovs, w, h, t0=None):
+    """Manual text boxes. x/y/w/h are fractions of the SOURCE picture, so this file is burned
+    before crop/reframe and the box stays glued to the burned-in text it covers.
+    t0: render only boxes visible at that time (preview), shown for the whole clip."""
+    ev = []
+    for o in ovs:
+        a, b = float(o.get('start', 0)), float(o.get('end', 0))
+        txt = (o.get('text') or '').strip()
+        if not txt or b <= a: continue
+        if t0 is not None:
+            if not (a <= t0 < b): continue
+            a, b = 0, 100
+        x, y = float(o.get('x', .1)) * w, float(o.get('y', .1)) * h
+        bw, bh = max(4.0, float(o.get('w', .3)) * w), max(4.0, float(o.get('h', .2)) * h)
+        lines = [l.strip() for l in txt.replace('{', '(').replace('}', ')').split('\n')]
+        n = max(1, len(lines)); longest = max(1, max(len(l) for l in lines))
+        auto = min(bh / n / 1.3, bw / longest / 0.55)
+        fs = int(max(8, auto * float(o.get('scale', 1))))
+        bg = ass_color(o.get('bg', '#000000'), 1.0)[4:]; ba = int(round((1 - float(o.get('bgOpacity', .75))) * 255))
+        col = ass_color(o.get('color', '#FFFFFF'), 1.0)[4:]
+        al = {'left': 4, 'center': 5, 'right': 6}.get(o.get('align', 'center'), 5)
+        tx = x + {4: bw * .05, 5: bw / 2, 6: bw * .95}[al]
+        if float(o.get('bgOpacity', .75)) > 0:
+            ev.append(f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Box,,0,0,0,,{{\\an7\\pos({x:.0f},{y:.0f})\\1c&H{bg}&\\1a&H{ba:02X}&\\bord0\\shad0\\p1}}'
+                      f'm 0 0 l {bw:.0f} 0 {bw:.0f} {bh:.0f} 0 {bh:.0f}{{\\p0}}')
+        ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},Note,,0,0,0,,{{\\an{al}\\pos({tx:.0f},{y + bh / 2:.0f})\\fs{fs}\\1c&H{col}&}}' + r'\N'.join(lines))
+    font = (ovs[0].get('font') if ovs else None) or 'Arial'
+    hdr = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {w}
+PlayResY: {h}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Box,Arial,20,&H00000000,&H00000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+Style: Note,{font},40,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,{max(1, h / 400):.1f},0,5,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    open(path, 'w', encoding='utf-8-sig').write(hdr + '\n'.join(ev) + '\n')
+    return bool(ev)
+
 def split_sub(text, maxc):
     """Split text into chunks <= maxc chars, preferring sentence / clause boundaries."""
     text = ' '.join((text or '').split())
@@ -613,6 +672,27 @@ def split_sub(text, maxc):
         if res and len(c) < 12 and len(res[-1]) + len(c) + 1 <= maxc * 1.25: res[-1] += ' ' + c
         else: res.append(c)
     return res
+
+def stabilize(items, min_dur=1.2, gap=0.3):
+    """Stop subtitles from flickering: sort, no overlaps, each cue on screen >= min_dur
+    (borrowing from the following silence), and tiny gaps between cues closed."""
+    its = sorted([list(it) for it in items if (it[2] or '').strip()], key=lambda x: x[0])
+    out = []
+    for k, it in enumerate(its):
+        nxt = its[k + 1][0] if k + 1 < len(its) else None
+        if out and it[0] < out[-1][1]: it[0] = out[-1][1]
+        if it[1] - it[0] < min_dur:
+            it[1] = it[0] + min_dur if nxt is None else min(it[0] + min_dur, max(nxt, it[1]))
+        if nxt is not None and it[1] > nxt: it[1] = nxt
+        if nxt is not None and 0 < nxt - it[1] < gap: it[1] = nxt
+        # still a blink (squeezed by the next cue) -> merge into the previous cue when it's adjacent
+        if out and it[1] - it[0] < 0.5 and it[0] - out[-1][1] < 0.05:
+            out[-1][1] = it[1]; out[-1][2] = out[-1][2] + ' ' + it[2]
+            if len(out[-1]) >= 5 and len(it) >= 5: out[-1][4] = it[4]
+            continue
+        if it[1] - it[0] < 0.05: continue
+        out.append(it)
+    return [tuple(x) for x in out]
 
 def split_items(items, maxc):
     out = []
@@ -749,7 +829,7 @@ def tts(text, out, voice, rate, pitch, on_wait=None, cancel=None):
 
 def do_render(j, opt):
     d = jdir(j); segs = [s for s in get_segs(j) if (s.get('tgt') or '').strip()]
-    if not segs: raise RuntimeError('Chưa có câu nào được dịch')
+    if not segs and not get_ovs(j): raise RuntimeError('Chưa có câu nào được dịch')
     src = os.path.join(d, 'input.mp4'); total, w0, h0 = probe(src)
     _bx = crop_box(opt, w0, h0); w, h = (_bx[2], _bx[3]) if _bx else (w0, h0)
     voice = opt.get('voice', 'vi-VN-NamMinhNeural')
@@ -817,7 +897,7 @@ def do_render(j, opt):
     open(os.path.join(d, 'output.srt'), 'w', encoding='utf-8').write(
         '\n'.join(f'{k + 1}\n{srt_time(a)} --> {srt_time(b)}\n{t}\n' for k, (a, b, t, *_r) in enumerate(items)))
     maxc = int(opt.get('style', {}).get('maxChars', 42)) * int(opt.get('style', {}).get('maxLines', 2))
-    items = split_items(items, maxc)
+    items = stabilize(split_items(stabilize(items), maxc), min_dur=0.9)
     burn = opt.get('burn', True)
     OW, OH = frame_dims(opt, w, h)
     if burn: build_ass(os.path.join(d, 'subs.ass'), items, opt.get('style', {}), OW, OH)
@@ -869,7 +949,8 @@ def do_render(j, opt):
         cmd += ['-filter_complex', ';'.join(parts), '-map', '0:v', '-map', '[aout]', '-t', f'{total:.3f}']
     else:
         cmd += ['-map', '0:v', '-map', '0:a?']
-    vf = blur_vf(opt, h0) + crop_vf(opt, w0, h0) + reframe_vf(opt, w, h) + ('ass=subs.ass' if burn else '')
+    has_ov = build_overlay_ass(os.path.join(d, 'overlays.ass'), get_ovs(j), w0, h0)
+    vf = blur_vf(opt, h0) + ('ass=overlays.ass,' if has_ov else '') + crop_vf(opt, w0, h0) + reframe_vf(opt, w, h) + ('ass=subs.ass' if burn else '')
     vf = vf.rstrip(',')
     if vf: cmd += ['-vf', vf, '-c:v', 'libx264', '-crf', '21', '-preset', 'fast']
     else: cmd += ['-c:v', 'copy']
@@ -1057,6 +1138,16 @@ def shutdown():
     threading.Thread(target=bye, daemon=True).start()
     return jsonify({'ok': True})
 
+@app.get('/api/job/<j>/overlays')
+def overlays_get(j):
+    jdir(j); return jsonify(get_ovs(j))
+
+@app.post('/api/job/<j>/overlays')
+def overlays_put(j):
+    jdir(j); ovs = (request.json or {}).get('overlays') or []
+    json.dump(ovs, open(ov_path(j), 'w', encoding='utf-8'), ensure_ascii=False, indent=0)
+    return jsonify({'ok': True, 'n': len(ovs)})
+
 @app.post('/api/job/<j>/cancel')
 def cancel(j):
     jdir(j)
@@ -1074,8 +1165,10 @@ def preview(j):
     _bx = crop_box(body, m['width'], m['height']); cw_, ch_ = (_bx[2], _bx[3]) if _bx else (m['width'], m['height'])
     OW, OH = frame_dims(body, cw_, ch_)
     build_ass(ass, [(0, 100, first, -2.0, 2.0)], st, OW, OH)
+    ovs = body.get('overlays'); ovs = get_ovs(j) if ovs is None else ovs
+    has_ov = build_overlay_ass(os.path.join(d, 'preview_ov.ass'), ovs, m['width'], m['height'], t0=t)
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(t), '-i', 'input.mp4', '-frames:v', '1', '-vf',
-                    'setpts=PTS-STARTPTS,' + blur_vf(body, m['height']) + crop_vf(body, m['width'], m['height']) + reframe_vf(body, cw_, ch_) + 'ass=preview.ass', 'preview.jpg'], cwd=d, check=True)
+                    'setpts=PTS-STARTPTS,' + blur_vf(body, m['height']) + ('ass=preview_ov.ass,' if has_ov else '') + crop_vf(body, m['width'], m['height']) + reframe_vf(body, cw_, ch_) + 'ass=preview.ass', 'preview.jpg'], cwd=d, check=True)
     return send_file(os.path.join(d, 'preview.jpg'), mimetype='image/jpeg', max_age=0)
 
 @app.get('/api/job/<j>/file/<name>')
