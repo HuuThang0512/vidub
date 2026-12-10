@@ -461,6 +461,7 @@ async function saveOvs(){clearTimeout(window._ovT);if(!JOB)return;await post(`/a
 function ovApplyAll(){const w=$('allWho').value;let n=0;OVS.forEach(o=>{if(w=='auto'&&!o.auto||w=='manual'&&o.auto)return;o.color=$('allColor').value;o.bg=$('allBg').value;o.bgOpacity=+$('allOp').value;o.scale=+$('allSc').value;n++});ovChanged();drawOvList();$('ovInfo').textContent='Đã đổi '+n+' ô'}
 function ovSet(k,f,v){OVS[k][f]=v;if(f=='start'||f=='end'){OVS[k][f]=Math.max(0,+v||0)}ovChanged()}
 function ovNow(k,f){OVS[k][f]=+($('vid').currentTime||0).toFixed(1);drawOvList();ovChanged()}
+function ovDelSame(k){const o=OVS[k],key=(o.orig||o.src||o.text||'').trim();const n=OVS.filter(x=>((x.orig||x.src||x.text||'').trim()==key)).length;if(!confirm('Xóa '+n+' ô có cùng chữ gốc này?'))return;OVS=OVS.filter(x=>(x.orig||x.src||x.text||'').trim()!=key);ovSel=-1;drawOvList();ovChanged()}
 function ovDel(k){if(!confirm('Xóa ô chữ này?'))return;OVS.splice(k,1);ovSel=-1;drawOvList();ovChanged()}
 function ovGo(k){ovSel=k;showTab('in');$('vid').pause();$('vid').currentTime=OVS[k].start+.05;drawOvList();drawOvBoxes()}
 function ocrDiaOpt(){return $('ocrDiaBox').classList.contains('hide')?null:$('ocrDia').checked}
@@ -487,7 +488,7 @@ function drawOvList(){
      <label class="muted">Độ đậm nền</label><input type="range" min="0" max="1" step="0.05" value="${o.bgOpacity}" oninput="ovSet(${k},'bgOpacity',+this.value)" style="width:80px">
      <label class="muted">Cỡ chữ</label><input type="range" min="0.4" max="1.5" step="0.05" value="${o.scale||1}" oninput="ovSet(${k},'scale',+this.value)" style="width:80px">
      <select onchange="ovSet(${k},'align',this.value)">${[['left','Căn trái'],['center','Căn giữa'],['right','Căn phải']].map(([v,t])=>`<option value="${v}" ${o.align==v?'selected':''}>${t}</option>`).join('')}</select>
-     <button onclick="ovDel(${k})" style="border-color:var(--bad);color:var(--bad)">🗑</button>
+     <button onclick="ovDel(${k})" style="border-color:var(--bad);color:var(--bad)">🗑</button><button title="Xóa mọi ô có cùng chữ gốc (VD chữ trên nút nồi cơm lặp lại nhiều lần)" onclick="ovDelSame(${k})">🗑×all</button>
     </div></td></tr>`).join('')
 }
 function drawOvBoxes(){

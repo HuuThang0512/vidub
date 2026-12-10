@@ -825,7 +825,7 @@ def ocr_translate(j, key, model, target, groups, W, H, counter):
             "1) Read the REAL text in the image (fix the OCR draft; keep line breaks).\n"
             f"2) Translate into natural, concise {tl}. Cooking/food context when relevant. Keep numbers and units (g, ml, kg, phút...). "
             "Keep the same number of lines for lists. Subtitles: short, spoken style.\n"
-            "3) Set drop=true if it is a channel logo / watermark / username / brand stamp / unreadable noise / already in the target language.\n"
+            "3) Set drop=true if it is a channel logo / watermark / username / brand stamp / text printed on an appliance, button, control panel, package, bottle or product label (e.g. rice cooker buttons 煮饭 保温 预约) / unreadable noise / already in the target language.\n"
             'Return ONLY a JSON array: [{"i": <number>, "src": "<real text>", "tgt": "<translation>", "drop": false}]')
     B = 20; calls = 0
     for s in range(0, len(groups), B):
