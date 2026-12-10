@@ -17,10 +17,12 @@ select,input,textarea,button{font:inherit;color:inherit}
 @media(max-width:980px){.wrap{grid-template-columns:1fr}}
 @media(min-width:981px){
   .wrap{align-items:start}
-  .wrap>div:first-child{position:sticky;top:var(--hdr,58px);max-height:calc(100vh - var(--hdr,58px) - 12px);display:flex;flex-direction:column;gap:14px}
+  .wrap>div:first-child{position:sticky;top:var(--hdr,58px);max-height:calc(100vh - var(--hdr,58px) - 12px);display:flex;flex-direction:column;gap:14px;overflow-y:auto;padding-right:4px}
+.wrap>div:first-child>*{flex-shrink:0}
+.wrap>div:first-child .tbl{max-height:360px}
   .wrap>div:first-child>.card{margin-bottom:0}
   .wrap>div:first-child>.card:last-child{flex:1;min-height:150px;display:flex;flex-direction:column}
-  .wrap>div:first-child .tbl{max-height:none;flex:1;min-height:0}
+  
 }
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;margin-bottom:14px}
 .card h2{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--mut);margin:0 0 12px;display:flex;align-items:center;gap:8px}
