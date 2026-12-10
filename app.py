@@ -253,7 +253,7 @@ def gem_call(key, model, prompt, want_json=True, temperature=0.3):
             return _gem_call1(key, m, prompt, want_json, temperature)
         except Exception as e:
             last = e
-            if not any(x in str(e) for x in BUSY) and 'NOT_FOUND' not in str(e): raise
+            if not any(x in str(e) for x in BUSY) and 'NOT_FOUND' not in str(e) and '404' not in str(e): raise
             print('Gemini', m, 'busy/unavailable -> trying next model:', str(e)[:80])
     raise last
 
