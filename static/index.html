@@ -120,18 +120,6 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
     <div class="tbl"><table><thead><tr><th>Lúc</th><th>Gốc</th><th>Bản dịch (sửa được)</th></tr></thead><tbody id="segBody"><tr><td colspan=3 class="muted">Chưa có dữ liệu</td></tr></tbody></table></div>
   </div>
 
-  <div class="card">
-    <h2><span class="n">✍</span> Chữ chèn tay — chỉ hiện chữ, không lồng tiếng</h2>
-    <div class="muted" style="margin-bottom:8px">Tua tới đoạn cần chèn (VD: công thức), bấm <b>+ Thêm chữ</b>, gõ nội dung (xuống dòng thoải mái), rồi <b>kéo ô trên video</b> đè lên chữ gốc, kéo góc cam để chỉnh cỡ. Tự lưu.</div>
-    <div class="row">
-      <button onclick="addOv()" id="btnAddOv" disabled>➕ Thêm chữ tại đây</button>
-      <button onclick="runOcr()" id="btnOcr" disabled title="Tự dò chữ có sẵn trong video (phụ đề gốc, công thức...), Gemini đọc + dịch rồi đặt đè đúng chỗ">🔎 Tự dịch chữ trên hình</button>
-      <button onclick="clearOcr()" id="btnOcrClr" class="hide" title="Xóa các ô chữ do máy tự tạo, giữ chữ chèn tay">🧹 Xóa chữ tự động</button>
-      <label class="chk muted" title="Giữ cả chữ đứng yên suốt video (thường là logo/watermark)"><input type="checkbox" id="ocrStatic"> Dịch cả logo cố định</label>
-      <span class="muted" id="ovInfo"></span>
-    </div>
-    <div class="tbl"><table class="otbl"><tbody id="ovBody"><tr><td class="muted">Chưa có chữ chèn tay</td></tr></tbody></table></div>
-  </div>
 </div>
 
 <!-- RIGHT -->
@@ -189,6 +177,19 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
       <button class="pri" onclick="translate_()" id="btnTr" disabled>Dịch tất cả</button>
       <button onclick="translate_(true)" id="btnTr2" disabled>Chỉ dịch câu còn trống</button>
     </div>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">✍</span> Chữ chèn tay — chỉ hiện chữ, không lồng tiếng</h2>
+    <div class="muted" style="margin-bottom:8px">Tua tới đoạn cần chèn (VD: công thức), bấm <b>+ Thêm chữ</b>, gõ nội dung (xuống dòng thoải mái), rồi <b>kéo ô trên video</b> đè lên chữ gốc, kéo góc cam để chỉnh cỡ. Tự lưu.</div>
+    <div class="row">
+      <button onclick="addOv()" id="btnAddOv" disabled>➕ Thêm chữ tại đây</button>
+      <button onclick="runOcr()" id="btnOcr" disabled title="Tự dò chữ có sẵn trong video (phụ đề gốc, công thức...), Gemini đọc + dịch rồi đặt đè đúng chỗ">🔎 Tự dịch chữ trên hình</button>
+      <button onclick="clearOcr()" id="btnOcrClr" class="hide" title="Xóa các ô chữ do máy tự tạo, giữ chữ chèn tay">🧹 Xóa chữ tự động</button>
+      <label class="chk muted" title="Giữ cả chữ đứng yên suốt video (thường là logo/watermark)"><input type="checkbox" id="ocrStatic"> Dịch cả logo cố định</label>
+      <span class="muted" id="ovInfo"></span>
+    </div>
+    <div class="tbl"><table class="otbl"><tbody id="ovBody"><tr><td class="muted">Chưa có chữ chèn tay</td></tr></tbody></table></div>
   </div>
 
   <div class="card">
