@@ -195,6 +195,7 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
       <label class="muted">Nền <input type="color" id="allBg" value="#000000"></label>
       <label class="muted">Độ đậm nền <input type="range" id="allOp" min="0" max="1" step="0.05" value="1"></label>
       <label class="muted">Cỡ chữ <input type="range" id="allSc" min="0.5" max="2" step="0.05" value="1"></label>
+      <label class="muted">Font <select id="allFont"><option value="">(giữ font)</option><option>Arial</option><option>Segoe UI</option><option>Tahoma</option><option>Verdana</option><option>Times New Roman</option><option>Roboto</option><option>Be Vietnam Pro</option><option>Montserrat</option></select></label>
       <select id="allWho"><option value="all">Mọi ô</option><option value="auto">Chỉ ô 🤖 tự dịch</option><option value="manual">Chỉ ô chèn tay</option></select>
       <button onclick="ovApplyAll()">✔ Áp dụng</button>
     </div>
@@ -300,6 +301,13 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
     </div>
   </div>
 
+  <div class="card">
+    <h2><span class="n">📝</span> Tiêu đề + mô tả đăng video</h2>
+    <div class="muted" style="margin-bottom:8px">Gemini đọc phụ đề + chữ trên hình rồi viết sẵn tiêu đề, mô tả, hashtag. Sửa thoải mái rồi bấm copy.</div>
+    <div class="row"><button onclick="genDesc()" id="btnDesc">✨ Tạo tiêu đề + mô tả</button><span class="muted" id="descInfo"></span></div>
+    <div class="f" style="margin-top:8px"><label>Tiêu đề <button class="sm" onclick="navigator.clipboard.writeText($('dTitle').value)">📋</button></label><input id="dTitle" style="width:100%"></div>
+    <div class="f" style="margin-top:8px"><label>Mô tả + hashtag <button class="sm" onclick="navigator.clipboard.writeText($('dDesc').value)">📋</button></label><textarea id="dDesc" rows="7" style="width:100%"></textarea></div>
+  </div>
   <div class="card">
     <h2><span class="n">6</span> Xuất video</h2>
     <div class="row">
@@ -458,7 +466,8 @@ function addOv(){const t=$('vid').currentTime||0;$('vid').pause();
   ovSel=OVS.length-1;drawOvList();ovChanged();setTimeout(()=>{const e=document.querySelector(`#ovBody textarea[data-k="${ovSel}"]`);if(e){e.focus();e.select()}},50)}
 function ovChanged(){$('ovInfo').textContent='Đang lưu...';clearTimeout(window._ovT);window._ovT=setTimeout(saveOvs,500);drawOvBoxes()}
 async function saveOvs(){clearTimeout(window._ovT);if(!JOB)return;await post(`/api/job/${JOB}/overlays`,{overlays:OVS});$('ovInfo').textContent=OVS.length?`${OVS.length} ô chữ · đã lưu ✓`:''}
-function ovApplyAll(){const w=$('allWho').value;let n=0;OVS.forEach(o=>{if(w=='auto'&&!o.auto||w=='manual'&&o.auto)return;o.color=$('allColor').value;o.bg=$('allBg').value;o.bgOpacity=+$('allOp').value;o.scale=+$('allSc').value;n++});ovChanged();drawOvList();$('ovInfo').textContent='Đã đổi '+n+' ô'}
+async function genDesc(){if(!JOB)return alert('Chưa chọn video');$('btnDesc').disabled=true;$('descInfo').textContent='Đang viết...';try{const r=await post(`/api/job/${JOB}/describe`,{key:$('key').value.trim(),model:$('gModel').value,target:$('target').value});if(r.error)throw new Error(r.error);$('dTitle').value=r.title;$('dDesc').value=r.description+'\n\n'+(r.hashtags||[]).join(' ');$('descInfo').textContent='Xong ✓ (đã lưu output_info.txt)'}catch(e){$('descInfo').textContent='Lỗi: '+e.message}$('btnDesc').disabled=false}
+function ovApplyAll(){const w=$('allWho').value;let n=0;OVS.forEach(o=>{if(w=='auto'&&!o.auto||w=='manual'&&o.auto)return;o.color=$('allColor').value;o.bg=$('allBg').value;o.bgOpacity=+$('allOp').value;o.scale=+$('allSc').value;if($('allFont').value)o.font=$('allFont').value;n++});ovChanged();drawOvList();$('ovInfo').textContent='Đã đổi '+n+' ô'}
 function ovSet(k,f,v){OVS[k][f]=v;if(f=='start'||f=='end'){OVS[k][f]=Math.max(0,+v||0)}ovChanged()}
 function ovNow(k,f){OVS[k][f]=+($('vid').currentTime||0).toFixed(1);drawOvList();ovChanged()}
 function ovDelSame(k){const o=OVS[k],key=(o.orig||o.src||o.text||'').trim();const n=OVS.filter(x=>((x.orig||x.src||x.text||'').trim()==key)).length;if(!confirm('Xóa '+n+' ô có cùng chữ gốc này?'))return;OVS=OVS.filter(x=>(x.orig||x.src||x.text||'').trim()!=key);ovSel=-1;drawOvList();ovChanged()}
@@ -500,7 +509,7 @@ function drawOvBoxes(){
     const d=document.createElement('div');d.className='obox'+(k==ovSel?' sel':'');
     const bw=o.w*P.w,bh=o.h*P.h,lines=(o.text||'').split('\n'),n=Math.max(1,lines.length),lg=Math.max(1,...lines.map(l=>l.trim().length));
     const fs=Math.max(6,Math.min(bh/n/1.3,bw/lg/.55)*(o.scale||1));
-    Object.assign(d.style,{left:P.x+o.x*P.w+'px',top:P.y+o.y*P.h+'px',width:bw+'px',height:bh+'px',fontSize:fs+'px',color:o.color,background:hexA(o.bg,o.bgOpacity),
+    Object.assign(d.style,{left:P.x+o.x*P.w+'px',top:P.y+o.y*P.h+'px',width:bw+'px',height:bh+'px',fontSize:fs+'px',fontFamily:(o.font||'Arial'),color:o.color,background:hexA(o.bg,o.bgOpacity),
       justifyContent:{left:'flex-start',center:'center',right:'flex-end'}[o.align||'center'],textAlign:o.align||'center',padding:'0 '+(o.align=='center'?0:bw*.05)+'px',
       textShadow:'0 0 2px #000,0 0 2px #000',fontFamily:'Arial'});
     d.textContent=lines.map(l=>l.trim()).join('\n');

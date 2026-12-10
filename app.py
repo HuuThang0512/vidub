@@ -245,6 +245,7 @@ BUSY = ('503', '504', 'UNAVAILABLE', 'DEADLINE_EXCEEDED', 'overloaded', 'high de
 
 def gem_call(key, model, prompt, want_json=True, temperature=0.3):
     """Gemini call; if the chosen model is overloaded / times out, automatically try backup models."""
+    model = model or FALLBACK_MODELS[0]
     chain = [model] + [m for m in FALLBACK_MODELS if m != model]
     last = None
     for m in chain:
@@ -644,7 +645,8 @@ def build_overlay_ass(path, ovs, w, h, t0=None):
         if float(o.get('bgOpacity', .75)) > 0:
             ev.append(f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Box,,0,0,0,,{{\\an7\\pos({x:.0f},{y:.0f})\\1c&H{bg}&\\1a&H{ba:02X}&\\bord0\\shad0\\p1}}'
                       f'm 0 0 l {bw:.0f} 0 {bw:.0f} {bh:.0f} 0 {bh:.0f}{{\\p0}}')
-        if txt: ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},Note,,0,0,0,,{{\\an{al}\\pos({tx:.0f},{y + bh / 2:.0f})\\fs{fs}\\1c&H{col}&' + ('\\b0\\bord0\\shad0\\q2' if tight else '') + '}' + r'\N'.join(lines))
+        fnm = re.sub(r'[{}\\\\]', '', str(o.get('font') or 'Arial'))
+        if txt: ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},Note,,0,0,0,,{{\\an{al}\\pos({tx:.0f},{y + bh / 2:.0f})\\fn{fnm}\\fs{fs}\\1c&H{col}&' + ('\\b0\\bord0\\shad0\\q2' if tight else '') + '}' + r'\N'.join(lines))
     font = (ovs[0].get('font') if ovs else None) or 'Arial'
     hdr = f"""[Script Info]
 ScriptType: v4.00+
@@ -1372,6 +1374,41 @@ def upload_music(j):
 def fix_breaks_route(j):
     jdir(j); s = get_segs(j); n = fix_breaks(s); put_segs(j, s)
     return jsonify({'ok': True, 'n': n})
+
+@app.post('/api/job/<j>/describe')
+def describe(j):
+    d = jdir(j); q = request.json or {}; c = load_cfg()
+    key = q.get('key') or c.get('key')
+    if not key: return jsonify({'error': 'Chua nhap Google API key'}), 400
+    segs = get_segs(j); lines = [(x.get('tgt') or x.get('src') or '').strip() for x in segs]
+    try: ovs = json.load(open(os.path.join(d, 'overlays.json'), encoding='utf-8'))
+    except Exception: ovs = []
+    seen = []
+    for o in ovs:
+        t = (o.get('text') or '').strip()
+        if t and t not in seen: seen.append(t)
+    body = '\n'.join(l for l in lines if l)[:12000]; onscreen = '\n'.join(seen)[:4000]
+    if not (body or onscreen): return jsonify({'error': 'Chua co phu de / chu tren hinh de tom tat'}), 400
+    lang = q.get('target', 'vi')
+    prompt = ("You write social-video metadata (TikTok / YouTube Shorts / Facebook Reels). Language: " + lang + ".\n"
+              "From the subtitles and on-screen text of a video below, return JSON {\"title\": str, \"description\": str, \"hashtags\": [str]}.\n"
+              "- title: catchy but honest, max 90 characters, no clickbait lies, no emoji spam (max 1 emoji).\n"
+              "- description: 3-6 short lines: what the video shows, key steps/ingredients or points, a soft call to follow/save. If it is a recipe, list ingredients with amounts.\n"
+              "- hashtags: 5-8 relevant tags without spaces, starting with #.\n"
+              "- Do NOT mention translation, dubbing, AI or the original language/platform.\n\n"
+              "SUBTITLES:\n" + body + "\n\nON-SCREEN TEXT:\n" + onscreen)
+    try:
+        r = gem_call(key, q.get('model') or c.get('model'), prompt, want_json=True, temperature=0.7)
+        if isinstance(r, str): r = json.loads(r)
+        if isinstance(r, list): r = r[0]
+    except Exception as e:
+        return jsonify({'error': f'Gemini loi: {e}'}), 500
+    out = {'title': str(r.get('title', '')).strip(), 'description': str(r.get('description', '')).strip(),
+           'hashtags': [str(h).strip() for h in (r.get('hashtags') or []) if str(h).strip()]}
+    meta(j, describe=out)
+    with open(os.path.join(d, 'output_info.txt'), 'w', encoding='utf-8') as f:
+        f.write(out['title'] + '\n\n' + out['description'] + '\n\n' + ' '.join(out['hashtags']) + '\n')
+    return jsonify(out)
 
 @app.post('/api/job/<j>/translate-one')
 def translate_one_route(j):
