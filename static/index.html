@@ -189,6 +189,15 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
       <label class="chk muted" title="Giữ cả chữ đứng yên suốt video (thường là logo/watermark)"><input type="checkbox" id="ocrStatic"> Dịch cả logo cố định</label>
       <span class="muted" id="ovInfo"></span>
     </div>
+    <div class="row" id="ovAll" style="margin:6px 0;gap:8px;align-items:center;flex-wrap:wrap">
+      <b class="muted">Đổi cho tất cả:</b>
+      <label class="muted">Chữ <input type="color" id="allColor" value="#ffffff"></label>
+      <label class="muted">Nền <input type="color" id="allBg" value="#000000"></label>
+      <label class="muted">Độ đậm nền <input type="range" id="allOp" min="0" max="1" step="0.05" value="1"></label>
+      <label class="muted">Cỡ chữ <input type="range" id="allSc" min="0.5" max="2" step="0.05" value="1"></label>
+      <select id="allWho"><option value="all">Mọi ô</option><option value="auto">Chỉ ô 🤖 tự dịch</option><option value="manual">Chỉ ô chèn tay</option></select>
+      <button onclick="ovApplyAll()">✔ Áp dụng</button>
+    </div>
     <div class="tbl"><table class="otbl"><tbody id="ovBody"><tr><td class="muted">Chưa có chữ chèn tay</td></tr></tbody></table></div>
   </div>
 
@@ -449,6 +458,7 @@ function addOv(){const t=$('vid').currentTime||0;$('vid').pause();
   ovSel=OVS.length-1;drawOvList();ovChanged();setTimeout(()=>{const e=document.querySelector(`#ovBody textarea[data-k="${ovSel}"]`);if(e){e.focus();e.select()}},50)}
 function ovChanged(){$('ovInfo').textContent='Đang lưu...';clearTimeout(window._ovT);window._ovT=setTimeout(saveOvs,500);drawOvBoxes()}
 async function saveOvs(){clearTimeout(window._ovT);if(!JOB)return;await post(`/api/job/${JOB}/overlays`,{overlays:OVS});$('ovInfo').textContent=OVS.length?`${OVS.length} ô chữ · đã lưu ✓`:''}
+function ovApplyAll(){const w=$('allWho').value;let n=0;OVS.forEach(o=>{if(w=='auto'&&!o.auto||w=='manual'&&o.auto)return;o.color=$('allColor').value;o.bg=$('allBg').value;o.bgOpacity=+$('allOp').value;o.scale=+$('allSc').value;n++});ovChanged();drawOvList();$('ovInfo').textContent='Đã đổi '+n+' ô'}
 function ovSet(k,f,v){OVS[k][f]=v;if(f=='start'||f=='end'){OVS[k][f]=Math.max(0,+v||0)}ovChanged()}
 function ovNow(k,f){OVS[k][f]=+($('vid').currentTime||0).toFixed(1);drawOvList();ovChanged()}
 function ovDel(k){if(!confirm('Xóa ô chữ này?'))return;OVS.splice(k,1);ovSel=-1;drawOvList();ovChanged()}
