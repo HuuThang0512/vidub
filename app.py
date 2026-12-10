@@ -615,9 +615,28 @@ def build_overlay_ass(path, ovs, w, h, t0=None):
         x, y = float(o.get('x', .1)) * w, float(o.get('y', .1)) * h
         bw, bh = max(4.0, float(o.get('w', .3)) * w), max(4.0, float(o.get('h', .2)) * h)
         lines = [l.strip() for l in txt.replace('\\', '/').replace('{', '(').replace('}', ')').split('\n')]
-        n = max(1, len(lines)); longest = max(1, max(len(l) for l in lines))
-        auto = min(bh / n / 1.3, bw / longest / 0.55)
-        fs = int(max(8, auto * float(o.get('scale', 1))))
+        tight = bool(o.get('auto')) and txt
+        if tight:
+            # cover the original text only, just big enough for the Vietnamese line(s)
+            if o.get('fit') == 'text':
+                ox, oy, ow, oh = (float(o[k]) for k in ('ox', 'oy', 'ow', 'oh')); lh = float(o.get('lh') or oh)
+            else:  # 1.9.0 items: box was padded 15% each side
+                oh = float(o.get('h', .1)) / 1.3; oy = float(o.get('y', 0)) + oh * .15; ow = 0; ox = float(o.get('x', 0)) + float(o.get('w', 0)) / 2
+                lh = oh / max(1, len(lines))
+            ox, oy, ow, oh, lh = ox * w, oy * h, ow * w, oh * h, lh * h
+            cx, cy = ox + ow / 2, oy + oh / 2
+            if o.get('kind') == 'dialogue' and len(lines) > 1 and sum(len(l) for l in lines) * lh * .82 * .5 < w * .9:
+                lines = [' '.join(lines)]
+            n = len(lines); longest = max(1, max(len(l) for l in lines))
+            fs = lh * .82 * float(o.get('scale', 1))
+            fs = min(fs, w * .94 / (longest * .5))
+            tw, th = longest * fs * .5 + fs * .7, n * fs * 1.18 + fs * .35
+            bw, bh = max(ow + lh * .2, tw), max(oh + lh * .2, th)
+            x, y = min(max(0, cx - bw / 2), w - bw), min(max(0, cy - bh / 2), h - bh)
+            fs = int(max(8, fs))
+        if not tight:
+            n = max(1, len(lines)); longest = max(1, max(len(l) for l in lines))
+            fs = int(max(8, min(bh / n / 1.3, bw / longest / 0.55) * float(o.get('scale', 1))))
         bg = ass_color(o.get('bg', '#000000'), 1.0)[4:]; ba = int(round((1 - float(o.get('bgOpacity', .75))) * 255))
         col = ass_color(o.get('color', '#FFFFFF'), 1.0)[4:]
         al = {'left': 4, 'center': 5, 'right': 6}.get(o.get('align', 'center'), 5)
@@ -625,7 +644,7 @@ def build_overlay_ass(path, ovs, w, h, t0=None):
         if float(o.get('bgOpacity', .75)) > 0:
             ev.append(f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Box,,0,0,0,,{{\\an7\\pos({x:.0f},{y:.0f})\\1c&H{bg}&\\1a&H{ba:02X}&\\bord0\\shad0\\p1}}'
                       f'm 0 0 l {bw:.0f} 0 {bw:.0f} {bh:.0f} 0 {bh:.0f}{{\\p0}}')
-        if txt: ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},Note,,0,0,0,,{{\\an{al}\\pos({tx:.0f},{y + bh / 2:.0f})\\fs{fs}\\1c&H{col}&}}' + r'\N'.join(lines))
+        if txt: ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},Note,,0,0,0,,{{\\an{al}\\pos({tx:.0f},{y + bh / 2:.0f})\\fs{fs}\\1c&H{col}&' + ('\\b0\\bord0\\shad0\\q2' if tight else '') + '}' + r'\N'.join(lines))
     font = (ovs[0].get('font') if ovs else None) or 'Arial'
     hdr = f"""[Script Info]
 ScriptType: v4.00+
@@ -863,7 +882,8 @@ def do_ocr(j, key, model, target, opts):
         col = '#000000' if (0.299 * r_ + 0.587 * g_ + 0.114 * b_) > 150 else '#FFFFFF'
         out.append({'start': round(g['t0'], 2), 'end': round(g['t1'], 2), 'text': tgt, 'src': g.get('src', g['text']),
                     'x': round(nx1 / W, 4), 'y': round(ny1 / H, 4), 'w': round(nw / W, 4), 'h': round((ny2 - ny1) / H, 4),
-                    'color': col, 'bg': bg, 'bgOpacity': op, 'scale': 1, 'align': 'center', 'kind': g['kind'], 'auto': True})
+                    'color': col, 'bg': bg, 'bgOpacity': op, 'scale': 1, 'align': 'center', 'kind': g['kind'], 'auto': True,
+                    'fit': 'text', 'ox': round(x1 / W, 4), 'oy': round(y1 / H, 4), 'ow': round(bw / W, 4), 'oh': round(bh / H, 4), 'lh': round(lh / H, 4)})
     out.sort(key=lambda o: o['start'])
     # frames are sampled every 0.5 s -> widen each item by half a step, join near-touching subtitle lines
     for o in out: o['start'] = round(max(0, o['start'] - 0.3), 2); o['end'] = round(min(total, o['end'] + 0.3), 2)
