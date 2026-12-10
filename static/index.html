@@ -305,7 +305,7 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
     <h2><span class="n">📝</span> Tiêu đề + mô tả đăng video</h2>
     <div class="muted" style="margin-bottom:8px">Gemini đọc phụ đề + chữ trên hình rồi viết sẵn tiêu đề, mô tả, hashtag. Sửa thoải mái rồi bấm copy.</div>
     <div class="row"><button onclick="genDesc()" id="btnDesc">✨ Tạo tiêu đề + mô tả</button><span class="muted" id="descInfo"></span></div>
-    <div class="f" style="margin-top:8px"><label>Tiêu đề <button class="sm" onclick="navigator.clipboard.writeText($('dTitle').value)">📋</button></label><input id="dTitle" style="width:100%"></div>
+    <div class="f" style="margin-top:8px"><label>Tiêu đề <button class="sm" onclick="navigator.clipboard.writeText($('dTitle').value)">📋</button></label><input type="text" id="dTitle" style="width:100%"></div>
     <div class="f" style="margin-top:8px"><label>Mô tả + hashtag <button class="sm" onclick="navigator.clipboard.writeText($('dDesc').value)">📋</button></label><textarea id="dDesc" rows="7" style="width:100%"></textarea></div>
   </div>
   <div class="card">
