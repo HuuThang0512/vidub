@@ -608,7 +608,7 @@ def build_overlay_ass(path, ovs, w, h, t0=None):
     for o in ovs:
         a, b = float(o.get('start', 0)), float(o.get('end', 0))
         txt = (o.get('text') or '').strip()
-        if not txt or b <= a: continue
+        if (not txt and float(o.get('bgOpacity', .75)) <= 0) or b <= a: continue
         if t0 is not None:
             if not (a <= t0 < b): continue
             a, b = 0, 100
@@ -625,7 +625,7 @@ def build_overlay_ass(path, ovs, w, h, t0=None):
         if float(o.get('bgOpacity', .75)) > 0:
             ev.append(f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Box,,0,0,0,,{{\\an7\\pos({x:.0f},{y:.0f})\\1c&H{bg}&\\1a&H{ba:02X}&\\bord0\\shad0\\p1}}'
                       f'm 0 0 l {bw:.0f} 0 {bw:.0f} {bh:.0f} 0 {bh:.0f}{{\\p0}}')
-        ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},Note,,0,0,0,,{{\\an{al}\\pos({tx:.0f},{y + bh / 2:.0f})\\fs{fs}\\1c&H{col}&}}' + r'\N'.join(lines))
+        if txt: ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},Note,,0,0,0,,{{\\an{al}\\pos({tx:.0f},{y + bh / 2:.0f})\\fs{fs}\\1c&H{col}&}}' + r'\N'.join(lines))
     font = (ovs[0].get('font') if ovs else None) or 'Arial'
     hdr = f"""[Script Info]
 ScriptType: v4.00+
@@ -644,6 +644,256 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     open(path, 'w', encoding='utf-8-sig').write(hdr + '\n'.join(ev) + '\n')
     return bool(ev)
+
+# ---------------- on-screen text: detect (local OCR) + read/translate (Gemini) ----------------
+OCR_ENGINE = None
+def ocr_engine():
+    global OCR_ENGINE
+    if OCR_ENGINE is None:
+        try: from rapidocr_onnxruntime import RapidOCR
+        except ImportError:
+            subprocess.run([sys.executable, '-m', 'pip', 'install', 'rapidocr_onnxruntime'], check=False)
+            try: from rapidocr_onnxruntime import RapidOCR
+            except ImportError: raise RuntimeError('Thiếu thư viện nhận chữ (rapidocr_onnxruntime). Chạy lại Cai_dat.bat hoặc bấm Cập nhật.')
+        OCR_ENGINE = RapidOCR()
+    return OCR_ENGINE
+
+def _iou(a, b):
+    x1, y1 = max(a[0], b[0]), max(a[1], b[1]); x2, y2 = min(a[2], b[2]), min(a[3], b[3])
+    i = max(0, x2 - x1) * max(0, y2 - y1)
+    u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i
+    return i / u if u > 0 else 0
+
+def _sim(a, b):
+    import difflib
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+def ocr_scan(j, step=0.5, W=960):
+    """Sample frames, OCR them, track same text in same place -> [{t0,t1,box(px),text,crop(jpeg bytes),bg}]"""
+    import numpy as np
+    from PIL import Image
+    import io
+    d = jdir(j); total, w0, h0 = probe(os.path.join(d, 'input.mp4'))
+    H = int(round(h0 * W / w0 / 2)) * 2
+    eng = ocr_engine()
+    p = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', 'input.mp4', '-vf', f'fps={1 / step},scale={W}:{H}', '-f', 'rawvideo',
+                          '-pix_fmt', 'rgb24', '-'], cwd=d, stdout=subprocess.PIPE)
+    fsz = W * H * 3; k = 0; prev = None; prev_res = []
+    tracks, done = [], []
+    try:
+        while True:
+            check(j)
+            raw = p.stdout.read(fsz)
+            if len(raw) < fsz: break
+            t = k * step; k += 1
+            fr = np.frombuffer(raw, np.uint8).reshape(H, W, 3)
+            small = fr[::8, ::8].astype(np.int16)
+            if prev is not None and np.abs(small - prev).mean() < 1.5: res = prev_res  # frame unchanged
+            else:
+                out, _ = eng(fr)
+                res = []
+                for pts, txt, sc in (out or []):
+                    txt = (txt or '').strip(); sc = float(sc)
+                    xs = [q[0] for q in pts]; ys = [q[1] for q in pts]
+                    bx = (min(xs), min(ys), max(xs), max(ys))
+                    if sc < 0.6 or (bx[3] - bx[1]) < H * 0.018 or not re.search(r'\w', txt): continue
+                    if re.fullmatch(r'[\d\W_]+', txt): continue  # only numbers / symbols
+                    res.append((bx, txt, sc))
+            prev, prev_res = small, res
+            for bx, txt, sc in res:
+                best = None
+                for tr in tracks:
+                    if _iou(tr['box'], bx) > 0.5 and _sim(tr['text'], txt) > 0.7: best = tr; break
+                if best:
+                    best['t1'] = t + step; best['n'] += 1; best['seen'] = t
+                    best['ubox'] = (min(best['ubox'][0], bx[0]), min(best['ubox'][1], bx[1]), max(best['ubox'][2], bx[2]), max(best['ubox'][3], bx[3]))
+                    best['texts'][txt] = best['texts'].get(txt, 0) + 1
+                    if sc > best['sc']: best['sc'] = sc; best['text'] = txt; best['box'] = bx; best['_fr'] = fr
+                else:
+                    tracks.append({'t0': t, 't1': t + step, 'box': bx, 'ubox': bx, 'text': txt, 'texts': {txt: 1}, 'sc': sc,
+                                   'n': 1, 'seen': t, '_fr': fr})
+            keep = []
+            for tr in tracks:
+                if t - tr['seen'] > step * 2.1: done.append(tr)  # gone (allow one missed frame)
+                else: keep.append(tr)
+            tracks = keep
+            if k % 4 == 0: status(j, progress=int(min(t / total, 1) * 60), msg=f'Đang dò chữ trên hình... {fmt_t(t)}/{fmt_t(total)}')
+    finally:
+        try: p.kill()
+        except Exception: pass
+    done += tracks
+    items = []
+    for tr in done:
+        if tr['n'] < 2: continue
+        tr['text'] = max(tr['texts'].items(), key=lambda kv: (kv[1], len(kv[0])))[0]
+        items.append(tr)
+    return items, total, W, H, w0, h0
+
+def fmt_t(x): return f'{int(x // 60)}:{int(x % 60):02d}'
+
+def _crop_jpeg(fr, bx, W, H, pad=0.35):
+    from PIL import Image
+    import io
+    bh = bx[3] - bx[1]; pd = bh * pad
+    x1, y1 = max(0, int(bx[0] - pd)), max(0, int(bx[1] - pd)); x2, y2 = min(W, int(bx[2] + pd)), min(H, int(bx[3] + pd))
+    im = Image.fromarray(fr[y1:y2, x1:x2])
+    if im.height < 48: im = im.resize((int(im.width * 48 / im.height), 48))
+    b = io.BytesIO(); im.save(b, 'JPEG', quality=88); return b.getvalue()
+
+def _ring_color(fr, bx, W, H):
+    import numpy as np
+    bh = bx[3] - bx[1]; m = max(3, int(bh * 0.25))
+    x1, y1, x2, y2 = int(bx[0]), int(bx[1]), int(bx[2]), int(bx[3])
+    parts = [fr[max(0, y1 - m):y1, x1:x2], fr[y2:min(H, y2 + m), x1:x2], fr[y1:y2, max(0, x1 - m):x1], fr[y1:y2, x2:min(W, x2 + m)]]
+    px = np.concatenate([q.reshape(-1, 3) for q in parts if q.size]) if any(q.size for q in parts) else None
+    if px is None or not len(px): return '#000000', 1e9
+    med = np.median(px, 0); spread = float(np.abs(px - med).mean())
+    return '#%02X%02X%02X' % tuple(int(v) for v in med), spread
+
+def ocr_group(items):
+    """Merge lines that belong to one block (e.g. a recipe list): overlapping time, stacked closely, x-overlap."""
+    items = sorted(items, key=lambda x: (x['ubox'][1], x['t0']))
+    groups = []
+    for it in items:
+        b = it['ubox']; lh = b[3] - b[1]; hit = None
+        for g in groups:
+            gb = g['ubox']; glh = g['lh']
+            same_time = abs(g['t0'] - it['t0']) < 0.8 and abs(g['t1'] - it['t1']) < 0.8
+            gap = b[1] - gb[3]
+            xov = min(b[2], gb[2]) - max(b[0], gb[0])
+            if same_time and -lh * 0.3 < gap < max(lh, glh) * 0.9 and xov > -lh and abs(lh - glh) < max(lh, glh) * 0.45:
+                hit = g; break
+        if hit:
+            hit['lines'].append(it); gb = hit['ubox']
+            hit['ubox'] = (min(gb[0], b[0]), min(gb[1], b[1]), max(gb[2], b[2]), max(gb[3], b[3]))
+            hit['t0'] = min(hit['t0'], it['t0']); hit['t1'] = max(hit['t1'], it['t1'])
+        else:
+            groups.append({'lines': [it], 'ubox': b, 't0': it['t0'], 't1': it['t1'], 'lh': lh})
+    for g in groups:
+        g['lines'].sort(key=lambda x: x['ubox'][1])
+        g['text'] = '\n'.join(x['text'] for x in g['lines'])
+        best = max(g['lines'], key=lambda x: x['sc']); g['_fr'] = best['_fr']
+    return groups
+
+def ocr_classify(groups, H, total):
+    """Find the recurring subtitle band (many short, changing items at the same height)."""
+    cand = [g for g in groups if (g['t1'] - g['t0']) < 12 and len(g['lines']) <= 2]
+    band = None
+    if cand:
+        buckets = {}
+        for g in cand:
+            cy = (g['ubox'][1] + g['ubox'][3]) / 2 / H; buckets.setdefault(round(cy / 0.04), []).append(g)
+        kb, best = max(buckets.items(), key=lambda kv: len(kv[1]) + len(buckets.get(kv[0] - 1, [])) * .5 + len(buckets.get(kv[0] + 1, [])) * .5)
+        near = best + buckets.get(kb - 1, []) + buckets.get(kb + 1, [])
+        if len(near) >= max(6, 0.25 * len(cand)) and sum(g['t1'] - g['t0'] for g in near) > total * 0.15:
+            cys = sorted((g['ubox'][1] + g['ubox'][3]) / 2 / H for g in near)
+            band = (cys[0] - 0.03, cys[-1] + 0.03)
+    for g in groups:
+        cy = (g['ubox'][1] + g['ubox'][3]) / 2 / H
+        g['kind'] = 'dialogue' if band and band[0] <= cy <= band[1] and (g['t1'] - g['t0']) < 15 and len(g['lines']) <= 2 else 'caption'
+    return band
+
+LANG_NAMES = {'vi': 'Vietnamese', 'en': 'English', 'ja': 'Japanese', 'ko': 'Korean', 'zh': 'Chinese', 'th': 'Thai', 'id': 'Indonesian',
+              'fr': 'French', 'de': 'German', 'es': 'Spanish', 'ru': 'Russian'}
+
+def ocr_translate(j, key, model, target, groups, W, H, counter):
+    from google.genai import types
+    m = meta(j); notes = m.get('notes') or ''
+    tl = LANG_NAMES.get(target, target)
+    head = (f"You read text burned into frames of a video and translate it into {tl}.\n"
+            f"Video notes (context, glossary — follow them):\n{notes[:1500]}\n\n"
+            "For each numbered image: the image is a crop around the text, and 'OCR draft' is a rough machine reading (may have wrong characters).\n"
+            "1) Read the REAL text in the image (fix the OCR draft; keep line breaks).\n"
+            f"2) Translate into natural, concise {tl}. Cooking/food context when relevant. Keep numbers and units (g, ml, kg, phút...). "
+            "Keep the same number of lines for lists. Subtitles: short, spoken style.\n"
+            "3) Set drop=true if it is a channel logo / watermark / username / brand stamp / unreadable noise / already in the target language.\n"
+            'Return ONLY a JSON array: [{"i": <number>, "src": "<real text>", "tgt": "<translation>", "drop": false}]')
+    B = 20; calls = 0
+    for s in range(0, len(groups), B):
+        check(j)
+        batch = groups[s:s + B]
+        status(j, progress=62 + int(s / max(1, len(groups)) * 33), msg=f'Gemini đang đọc + dịch chữ {s + 1}-{s + len(batch)}/{len(groups)}...')
+        parts = [head]
+        for n, g in enumerate(batch):
+            parts.append(f"\n#{n} ({g['kind']}) OCR draft: {g['text']}")
+            parts.append(types.Part.from_bytes(data=_crop_jpeg(g['_fr'], g['ubox'], W, H), mime_type='image/jpeg'))
+        try:
+            res = gem_call(key, model, parts, True, 0.2); calls += 1
+        except Exception as e:
+            if any(x in str(e) for x in ('API_KEY_INVALID', 'PERMISSION_DENIED', 'API key not valid')): raise RuntimeError(explain_key_error('Gemini', e))
+            print('OCR gemini image batch failed, text only:', str(e)[:200])
+            txt = head.replace('numbered image', 'numbered item').replace("the image is a crop around the text, and ", '') + '\n' + \
+                  '\n'.join(f"#{n} ({g['kind']}) OCR draft: {g['text']}" for n, g in enumerate(batch))
+            res = gem_call(key, model, txt, True, 0.2); calls += 1
+        if isinstance(res, dict): res = next((v for v in res.values() if isinstance(v, list)), [])
+        for r in res or []:
+            try: g = batch[int(r.get('i'))]
+            except Exception: continue
+            g['src'] = (r.get('src') or g['text']).strip(); g['tgt'] = (r.get('tgt') or '').strip(); g['drop'] = bool(r.get('drop'))
+    counter[0] += calls
+
+def do_ocr(j, key, model, target, opts):
+    status(j, step='ocr', progress=1, msg='Đang tải bộ nhận chữ (lần đầu ~30 giây)...')
+    items, total, W, H, w0, h0 = ocr_scan(j)
+    keep_static = bool(opts.get('keepStatic'))
+    items = [x for x in items if keep_static or (x['t1'] - x['t0']) < total * 0.9]  # logo / watermark for the whole video
+    groups = ocr_group(items)
+    band = ocr_classify(groups, H, total)
+    status(j, progress=61, msg=f'Tìm thấy {len(groups)} đoạn chữ. Đang gửi Gemini đọc + dịch...')
+    counter = [0]
+    if groups: ocr_translate(j, key, model, target, groups, W, H, counter)
+    out = []
+    for g in groups:
+        tgt = g.get('tgt', '')
+        if g.get('drop') or not tgt: continue
+        x1, y1, x2, y2 = g['ubox']; bh = y2 - y1; bw = x2 - x1
+        n = max(1, tgt.count('\n') + 1); lh = bh / max(1, len(g['lines']))
+        pv, ph = bh * 0.15, bh * 0.15 + lh * 0.25
+        # Vietnamese is longer than Chinese: widen the box so the font can stay close to the original size
+        longest = max(len(l) for l in tgt.split('\n'))
+        need = longest * 0.52 * lh * 0.8
+        nw = min(W * 0.96, max(bw + 2 * ph, need)); cx = (x1 + x2) / 2
+        nx1 = min(max(0, cx - nw / 2), W - nw); ny1 = max(0, y1 - pv); ny2 = min(H, y2 + pv)
+        if g['kind'] == 'dialogue': bg, op = '#000000', 1.0
+        else:
+            bg, spread = _ring_color(g['_fr'], g['ubox'], W, H)
+            op = 1.0 if spread < 18 else 0.88
+            if spread >= 18: bg = '#000000'
+        r_, g_, b_ = (int(bg[k:k + 2], 16) for k in (1, 3, 5))
+        col = '#000000' if (0.299 * r_ + 0.587 * g_ + 0.114 * b_) > 150 else '#FFFFFF'
+        out.append({'start': round(g['t0'], 2), 'end': round(g['t1'], 2), 'text': tgt, 'src': g.get('src', g['text']),
+                    'x': round(nx1 / W, 4), 'y': round(ny1 / H, 4), 'w': round(nw / W, 4), 'h': round((ny2 - ny1) / H, 4),
+                    'color': col, 'bg': bg, 'bgOpacity': op, 'scale': 1, 'align': 'center', 'kind': g['kind'], 'auto': True})
+    out.sort(key=lambda o: o['start'])
+    # frames are sampled every 0.5 s -> widen each item by half a step, join near-touching subtitle lines
+    for o in out: o['start'] = round(max(0, o['start'] - 0.3), 2); o['end'] = round(min(total, o['end'] + 0.3), 2)
+    dia = [o for o in out if o['kind'] == 'dialogue']
+    for a_, b_ in zip(dia, dia[1:]):
+        if b_['start'] - a_['end'] < 0.8: a_['end'] = b_['start']
+    manual = [o for o in get_ovs(j) if not o.get('auto')]
+    json.dump(manual + out, open(ov_path(j), 'w', encoding='utf-8'), ensure_ascii=False, indent=0)
+    nd = sum(o['kind'] == 'dialogue' for o in out)
+    meta(j, ocr={'dialogue': bool(band and nd), 'band': band and [round(band[0], 3), round(band[1], 3)], 'n': len(out),
+                 'nDialogue': nd, 'calls': counter[0], 'at': time.time()})
+    status(j, step='ocr_done', progress=100,
+           msg=f'Xong! Đã dịch {len(out)} đoạn chữ trên hình ({nd} phụ đề gốc, {len(out) - nd} chữ khác) · {counter[0]} lượt gọi Gemini.')
+
+def ovs_for_render(ovs, opt, w0, h0, m):
+    """Pick overlays to burn: drop auto boxes cropped away; handle OCR-dialogue vs whisper subs (never both)."""
+    use_ocr = opt.get('ocrDialogue')
+    if use_ocr is None: use_ocr = bool((m.get('ocr') or {}).get('dialogue'))
+    burn = opt.get('burn', True)
+    bx = crop_box(opt, w0, h0); out = []
+    for o in ovs:
+        if o.get('auto') and bx:
+            l, t_, cw, ch = bx[0] / w0, bx[1] / h0, bx[2] / w0, bx[3] / h0
+            ox, oy, ow, oh = float(o.get('x', 0)), float(o.get('y', 0)), float(o.get('w', 0)), float(o.get('h', 0))
+            if ox + ow <= l or ox >= l + cw or oy + oh <= t_ or oy >= t_ + ch: continue  # fully in the removed zone
+        if o.get('auto') and o.get('kind') == 'dialogue' and not use_ocr:
+            if not burn: continue
+            o = {**o, 'text': ' ', 'bgOpacity': 1.0}  # just hide the original sub; whisper subs show
+        out.append(o)
+    return out, bool(use_ocr)
 
 def split_sub(text, maxc):
     """Split text into chunks <= maxc chars, preferring sentence / clause boundaries."""
@@ -900,6 +1150,11 @@ def do_render(j, opt):
     items = stabilize(split_items(stabilize(items), maxc), min_dur=0.9)
     items = [(a, min(b_, total), *r) for a, b_, *r in items if a < total]
     burn = opt.get('burn', True)
+    ovs, use_ocr = ovs_for_render(get_ovs(j), opt, w0, h0, meta(j))
+    if use_ocr:  # on-screen subs already translated in place -> skip whisper subs at the same moments (no double subs)
+        dia = [(float(o['start']), float(o['end'])) for o in ovs if o.get('auto') and o.get('kind') == 'dialogue']
+        items = [it for it in items if not any(min(it[1], b_) - max(it[0], a_) > 0.3 * (it[1] - it[0]) for a_, b_ in dia)]
+        burn = burn and bool(items)
     OW, OH = frame_dims(opt, w, h)
     if burn: build_ass(os.path.join(d, 'subs.ass'), items, opt.get('style', {}), OW, OH)
     status(j, progress=82, msg='Đang ghép video (bước cuối)...')
@@ -950,7 +1205,7 @@ def do_render(j, opt):
         cmd += ['-filter_complex', ';'.join(parts), '-map', '0:v', '-map', '[aout]', '-t', f'{total:.3f}']
     else:
         cmd += ['-map', '0:v', '-map', '0:a?']
-    has_ov = build_overlay_ass(os.path.join(d, 'overlays.ass'), get_ovs(j), w0, h0)
+    has_ov = build_overlay_ass(os.path.join(d, 'overlays.ass'), ovs, w0, h0)
     vf = blur_vf(opt, h0) + ('ass=overlays.ass,' if has_ov else '') + crop_vf(opt, w0, h0) + reframe_vf(opt, w, h) + ('ass=subs.ass' if burn else '')
     vf = vf.rstrip(',')
     if vf: cmd += ['-vf', vf, '-c:v', 'libx264', '-crf', '21', '-preset', 'fast']
@@ -1149,6 +1404,20 @@ def overlays_put(j):
     json.dump(ovs, open(ov_path(j), 'w', encoding='utf-8'), ensure_ascii=False, indent=0)
     return jsonify({'ok': True, 'n': len(ovs)})
 
+@app.post('/api/job/<j>/ocr')
+def ocr_route(j):
+    jdir(j); d = request.json or {}; c = load_cfg()
+    key = d.get('key') or c.get('key')
+    if not key: return jsonify({'error': 'Chưa nhập Google API key (Gemini) — cần để đọc + dịch chữ trên hình'}), 400
+    ok = run_bg(j, do_ocr, key, d.get('model') or c.get('model') or 'gemini-2.5-flash', d.get('target', 'vi'), d)
+    return jsonify({'ok': ok})
+
+@app.post('/api/job/<j>/ocr-clear')
+def ocr_clear(j):
+    jdir(j); ovs = [o for o in get_ovs(j) if not o.get('auto')]
+    json.dump(ovs, open(ov_path(j), 'w', encoding='utf-8'), ensure_ascii=False, indent=0)
+    meta(j, ocr={}); return jsonify({'ok': True, 'n': len(ovs)})
+
 @app.post('/api/job/<j>/cancel')
 def cancel(j):
     jdir(j)
@@ -1167,6 +1436,9 @@ def preview(j):
     OW, OH = frame_dims(body, cw_, ch_)
     build_ass(ass, [(0, 100, first, -2.0, 2.0)], st, OW, OH)
     ovs = body.get('overlays'); ovs = get_ovs(j) if ovs is None else ovs
+    ovs, use_ocr = ovs_for_render(ovs, body, m['width'], m['height'], m)
+    if use_ocr and any(o.get('auto') and o.get('kind') == 'dialogue' and float(o['start']) <= t < float(o['end']) for o in ovs):
+        build_ass(ass, [], st, OW, OH)  # OCR subtitle shown here -> no extra whisper sub (same as final render)
     has_ov = build_overlay_ass(os.path.join(d, 'preview_ov.ass'), ovs, m['width'], m['height'], t0=t)
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(t), '-i', 'input.mp4', '-frames:v', '1', '-vf',
                     'setpts=PTS-STARTPTS,' + blur_vf(body, m['height']) + ('ass=preview_ov.ass,' if has_ov else '') + crop_vf(body, m['width'], m['height']) + reframe_vf(body, cw_, ch_) + 'ass=preview.ass', 'preview.jpg'], cwd=d, check=True)

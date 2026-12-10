@@ -6,3 +6,4 @@ edge-tts>=7.0
 vieneu>=3.8
 demucs>=4.0
 soundfile>=0.12
+rapidocr_onnxruntime>=1.3
