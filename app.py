@@ -1078,6 +1078,14 @@ def tts_vieneu(text, out, voice, rate, pitch):
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', raw] + (['-af', ','.join(af)] if af else []) + [out], check=True)
     os.remove(raw)
 
+def _sys_dns():
+    # aiodns (c-ares) can't read Windows DNS on some networks -> use the OS resolver like browsers do
+    try:
+        import aiohttp.resolver as r, aiohttp.connector as c
+        r.DefaultResolver = c.DefaultResolver = r.ThreadedResolver
+    except Exception: pass
+_sys_dns()
+
 async def _tts(text, out, voice, rate, pitch):
     import edge_tts
     await edge_tts.Communicate(text, voice, rate=rate, pitch=pitch).save(out)
