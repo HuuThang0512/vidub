@@ -603,14 +603,29 @@ def get_ovs(j):
 
 OV_BLUR = []
 def ov_blur_vf():
-    """Real blur of the original text area for boxes in 'blur' mode (built by build_overlay_ass)."""
+    """Real blur of the original text area for boxes in 'blur' mode. Boxes at the same height are
+    merged into ONE blur band (union rect, many time ranges) - one filter per band keeps render fast."""
+    groups = []
+    for (x, y, bw, bh, a, b, W0, H0) in sorted(OV_BLUR, key=lambda r: r[1]):
+        for g in groups:
+            if abs((g['y'] + g['h'] / 2) - (y + bh / 2)) < max(g['h'], bh) * .6:
+                x2, y2 = max(g['x'] + g['w'], x + bw), max(g['y'] + g['h'], y + bh)
+                g['x'], g['y'] = min(g['x'], x), min(g['y'], y); g['w'], g['h'] = x2 - g['x'], y2 - g['y']
+                g['t'].append((a, b)); break
+        else:
+            groups.append({'x': x, 'y': y, 'w': bw, 'h': bh, 't': [(a, b)], 'W': W0, 'H': H0})
     out = ''
-    for i, (x, y, bw, bh, a, b, W0, H0) in enumerate(OV_BLUR):
-        X, Y = max(0, int(x) // 2 * 2), max(0, int(y) // 2 * 2)
-        W, H = max(8, min(int(bw), W0 - X) // 2 * 2), max(8, min(int(bh), H0 - Y) // 2 * 2)
+    for i, g in enumerate(groups[:12]):
+        ts = sorted(g['t']); m = []
+        for a, b in ts:
+            if m and a <= m[-1][1] + .05: m[-1][1] = max(m[-1][1], b)
+            else: m.append([a, b])
+        en = '+'.join(f'between(t,{a:.2f},{b:.2f})' for a, b in m)
+        X, Y = max(0, int(g['x']) // 2 * 2), max(0, int(g['y']) // 2 * 2)
+        W, H = max(8, min(int(g['w']), g['W'] - X) // 2 * 2), max(8, min(int(g['h']), g['H'] - Y) // 2 * 2)
         rad = max(1, min(20, H // 4 - 1, W // 4 - 1))
         out += (f"split[oa{i}][ob{i}];[ob{i}]crop={W}:{H}:{X}:{Y},boxblur={rad}:3[oc{i}];"
-                f"[oa{i}][oc{i}]overlay={X}:{Y}:enable='between(t,{a:.2f},{b:.2f})',")
+                f"[oa{i}][oc{i}]overlay={X}:{Y}:enable='{en}',")
     return out
 
 def build_overlay_ass(path, ovs, w, h, t0=None):
