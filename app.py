@@ -601,11 +601,23 @@ def get_ovs(j):
     p = ov_path(j)
     return json.load(open(p, encoding='utf-8')) if os.path.exists(p) else []
 
+OV_BLUR = []
+def ov_blur_vf():
+    """Real blur of the original text area for boxes in 'blur' mode (built by build_overlay_ass)."""
+    out = ''
+    for i, (x, y, bw, bh, a, b, W0, H0) in enumerate(OV_BLUR):
+        X, Y = max(0, int(x) // 2 * 2), max(0, int(y) // 2 * 2)
+        W, H = max(8, min(int(bw), W0 - X) // 2 * 2), max(8, min(int(bh), H0 - Y) // 2 * 2)
+        rad = max(1, min(20, H // 4 - 1, W // 4 - 1))
+        out += (f"split[oa{i}][ob{i}];[ob{i}]crop={W}:{H}:{X}:{Y},boxblur={rad}:3[oc{i}];"
+                f"[oa{i}][oc{i}]overlay={X}:{Y}:enable='between(t,{a:.2f},{b:.2f})',")
+    return out
+
 def build_overlay_ass(path, ovs, w, h, t0=None):
     """Manual text boxes. x/y/w/h are fractions of the SOURCE picture, so this file is burned
     before crop/reframe and the box stays glued to the burned-in text it covers.
     t0: render only boxes visible at that time (preview), shown for the whole clip."""
-    ev = []
+    ev = []; OV_BLUR.clear()
     for o in ovs:
         a, b = float(o.get('start', 0)), float(o.get('end', 0))
         txt = (o.get('text') or '').strip()
@@ -642,11 +654,15 @@ def build_overlay_ass(path, ovs, w, h, t0=None):
         col = ass_color(o.get('color', '#FFFFFF'), 1.0)[4:]
         al = {'left': 4, 'center': 5, 'right': 6}.get(o.get('align', 'center'), 5)
         tx = x + {4: bw * .05, 5: bw / 2, 6: bw * .95}[al]
-        if float(o.get('bgOpacity', .75)) > 0:
+        mode = o.get('mode') or 'box'
+        if mode == 'edge':
+            y = h * .03 if y + bh / 2 < h / 2 else h - bh - h * .03
+        if mode == 'blur': OV_BLUR.append((x, y, bw, bh, a, b, w, h))
+        if mode in ('box', 'edge') and float(o.get('bgOpacity', .75)) > 0:
             ev.append(f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Box,,0,0,0,,{{\\an7\\pos({x:.0f},{y:.0f})\\1c&H{bg}&\\1a&H{ba:02X}&\\bord0\\shad0\\p1}}'
                       f'm 0 0 l {bw:.0f} 0 {bw:.0f} {bh:.0f} 0 {bh:.0f}{{\\p0}}')
         fnm = re.sub(r'[{}\\\\]', '', str(o.get('font') or 'Arial'))
-        if txt: ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},Note,,0,0,0,,{{\\an{al}\\pos({tx:.0f},{y + bh / 2:.0f})\\fn{fnm}\\fs{fs}\\1c&H{col}&' + ('\\b0\\bord0\\shad0\\q2' if tight else '') + '}' + r'\N'.join(lines))
+        if txt: ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},Note,,0,0,0,,{{\\an{al}\\pos({tx:.0f},{y + bh / 2:.0f})\\fn{fnm}\\fs{fs}\\1c&H{col}&' + ('\\b0\\bord0\\shad0\\q2' if tight else '') + (f'\\bord{max(2, fs * .09):.1f}\\3c&H000000&\\shad1' if mode in ('outline', 'blur') else '') + '}' + r'\N'.join(lines))
     font = (ovs[0].get('font') if ovs else None) or 'Arial'
     hdr = f"""[Script Info]
 ScriptType: v4.00+
@@ -1236,7 +1252,7 @@ def do_render(j, opt):
     else:
         cmd += ['-map', '0:v', '-map', '0:a?']
     has_ov = build_overlay_ass(os.path.join(d, 'overlays.ass'), ovs, w0, h0)
-    vf = blur_vf(opt, h0) + ('ass=overlays.ass,' if has_ov else '') + crop_vf(opt, w0, h0) + reframe_vf(opt, w, h) + ('ass=subs.ass' if burn else '')
+    vf = blur_vf(opt, h0) + ov_blur_vf() + ('ass=overlays.ass,' if has_ov else '') + crop_vf(opt, w0, h0) + reframe_vf(opt, w, h) + ('ass=subs.ass' if burn else '')
     vf = vf.rstrip(',')
     if vf: cmd += ['-vf', vf, '-c:v', 'libx264', '-crf', '21', '-preset', 'fast']
     else: cmd += ['-c:v', 'copy']
@@ -1506,7 +1522,7 @@ def preview(j):
         build_ass(ass, [], st, OW, OH)  # OCR subtitle shown here -> no extra whisper sub (same as final render)
     has_ov = build_overlay_ass(os.path.join(d, 'preview_ov.ass'), ovs, m['width'], m['height'], t0=t)
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(t), '-i', 'input.mp4', '-frames:v', '1', '-vf',
-                    'setpts=PTS-STARTPTS,' + blur_vf(body, m['height']) + ('ass=preview_ov.ass,' if has_ov else '') + crop_vf(body, m['width'], m['height']) + reframe_vf(body, cw_, ch_) + 'ass=preview.ass', 'preview.jpg'], cwd=d, check=True)
+                    'setpts=PTS-STARTPTS,' + blur_vf(body, m['height']) + ov_blur_vf() + ('ass=preview_ov.ass,' if has_ov else '') + crop_vf(body, m['width'], m['height']) + reframe_vf(body, cw_, ch_) + 'ass=preview.ass', 'preview.jpg'], cwd=d, check=True)
     return send_file(os.path.join(d, 'preview.jpg'), mimetype='image/jpeg', max_age=0)
 
 @app.get('/api/job/<j>/file/<name>')

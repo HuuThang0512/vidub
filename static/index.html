@@ -196,6 +196,7 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
       <label class="muted">Độ đậm nền <input type="range" id="allOp" min="0" max="1" step="0.05" value="1"></label>
       <label class="muted">Cỡ chữ <input type="range" id="allSc" min="0.5" max="2" step="0.05" value="1"></label>
       <label class="muted">Font <select id="allFont"><option value="">(giữ font)</option><option>Arial</option><option>Segoe UI</option><option>Tahoma</option><option>Verdana</option><option>Times New Roman</option><option>Roboto</option><option>Be Vietnam Pro</option><option>Montserrat</option></select></label>
+      <label class="muted">Kiểu <select id="allMode"><option value="">(giữ kiểu)</option><option value="box">Nền che chữ gốc</option><option value="outline">Chữ viền, không nền</option><option value="blur">Làm mờ chữ gốc</option><option value="edge">Đưa ra mép (chỗ trống)</option></select></label>
       <select id="allWho"><option value="all">Mọi ô</option><option value="auto">Chỉ ô 🤖 tự dịch</option><option value="manual">Chỉ ô chèn tay</option></select>
       <button onclick="ovApplyAll()">✔ Áp dụng</button>
     </div>
@@ -467,7 +468,7 @@ function addOv(){const t=$('vid').currentTime||0;$('vid').pause();
 function ovChanged(){$('ovInfo').textContent='Đang lưu...';clearTimeout(window._ovT);window._ovT=setTimeout(saveOvs,500);drawOvBoxes()}
 async function saveOvs(){clearTimeout(window._ovT);if(!JOB)return;await post(`/api/job/${JOB}/overlays`,{overlays:OVS});$('ovInfo').textContent=OVS.length?`${OVS.length} ô chữ · đã lưu ✓`:''}
 async function genDesc(){if(!JOB)return alert('Chưa chọn video');$('btnDesc').disabled=true;$('descInfo').textContent='Đang viết...';try{const r=await post(`/api/job/${JOB}/describe`,{key:$('key').value.trim(),model:$('gModel').value,target:$('target').value});if(r.error)throw new Error(r.error);$('dTitle').value=r.title;$('dDesc').value=r.description+'\n\n'+(r.hashtags||[]).join(' ');$('descInfo').textContent='Xong ✓ (đã lưu output_info.txt)'}catch(e){$('descInfo').textContent='Lỗi: '+e.message}$('btnDesc').disabled=false}
-function ovApplyAll(){const w=$('allWho').value;let n=0;OVS.forEach(o=>{if(w=='auto'&&!o.auto||w=='manual'&&o.auto)return;o.color=$('allColor').value;o.bg=$('allBg').value;o.bgOpacity=+$('allOp').value;o.scale=+$('allSc').value;if($('allFont').value)o.font=$('allFont').value;n++});ovChanged();drawOvList();$('ovInfo').textContent='Đã đổi '+n+' ô'}
+function ovApplyAll(){const w=$('allWho').value;let n=0;OVS.forEach(o=>{if(w=='auto'&&!o.auto||w=='manual'&&o.auto)return;o.color=$('allColor').value;o.bg=$('allBg').value;o.bgOpacity=+$('allOp').value;o.scale=+$('allSc').value;if($('allFont').value)o.font=$('allFont').value;if($('allMode').value)o.mode=$('allMode').value;n++});ovChanged();drawOvList();$('ovInfo').textContent='Đã đổi '+n+' ô'}
 function ovSet(k,f,v){OVS[k][f]=v;if(f=='start'||f=='end'){OVS[k][f]=Math.max(0,+v||0)}ovChanged()}
 function ovNow(k,f){OVS[k][f]=+($('vid').currentTime||0).toFixed(1);drawOvList();ovChanged()}
 function ovDelSame(k){const o=OVS[k],key=(o.orig||o.src||o.text||'').trim();const n=OVS.filter(x=>((x.orig||x.src||x.text||'').trim()==key)).length;if(!confirm('Xóa '+n+' ô có cùng chữ gốc này?'))return;OVS=OVS.filter(x=>(x.orig||x.src||x.text||'').trim()!=key);ovSel=-1;drawOvList();ovChanged()}
@@ -521,7 +522,7 @@ function drawOvBoxes(){
         else{o.x=Math.min(1-o.w,Math.max(0,o0.x+dx));o.y=Math.min(1-o.h,Math.max(0,o0.y+dy))}
         drawOvBoxes()};
       d.onpointerup=()=>{d.onpointermove=null;drawOvList();ovChanged()}};
-    L.appendChild(d)});
+    if(o.mode=='outline'){d.style.background='transparent';d.style.textShadow='0 0 3px #000,0 0 2px #000,0 0 1px #000'}if(o.mode=='blur'){d.style.background='rgba(0,0,0,.08)';d.style.backdropFilter='blur(6px)';d.style.textShadow='0 0 3px #000,0 0 2px #000'}if(o.mode=='edge'){d.style.top=P.y+((o.y+o.h/2)<.5?.03:.97-o.h)*P.h+'px'}L.appendChild(d)});
 }
 $('vid').addEventListener('timeupdate',()=>drawOvBoxes());
 $('vid').addEventListener('seeked',()=>drawOvBoxes());
