@@ -898,6 +898,7 @@ def do_ocr(j, key, model, target, opts):
     for g in groups:
         tgt = g.get('tgt', '')
         if g.get('drop') or not tgt: continue
+        if opts.get('subsOnly') and g.get('kind') != 'dialogue': continue
         x1, y1, x2, y2 = g['ubox']; bh = y2 - y1; bw = x2 - x1
         n = max(1, tgt.count('\n') + 1); lh = bh / max(1, len(g['lines']))
         pv, ph = bh * 0.15, bh * 0.15 + lh * 0.25

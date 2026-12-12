@@ -186,7 +186,7 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
       <button onclick="addOv()" id="btnAddOv" disabled>➕ Thêm chữ tại đây</button>
       <button onclick="runOcr()" id="btnOcr" disabled title="Tự dò chữ có sẵn trong video (phụ đề gốc, công thức...), Gemini đọc + dịch rồi đặt đè đúng chỗ">🔎 Tự dịch chữ trên hình</button>
       <button onclick="clearOcr()" id="btnOcrClr" class="hide" title="Xóa các ô chữ do máy tự tạo, giữ chữ chèn tay">🧹 Xóa chữ tự động</button>
-      <label class="chk muted" title="Giữ cả chữ đứng yên suốt video (thường là logo/watermark)"><input type="checkbox" id="ocrStatic"> Dịch cả logo cố định</label>
+      <label class="chk" title="Chỉ dịch dòng phụ đề thoại (dải chữ lặp lại ở cùng 1 chỗ). Bỏ qua chữ trên nồi cơm, nút bấm, bao bì, tiêu đề..."><input type="checkbox" id="ocrSubs" checked> Chỉ dịch phụ đề (bỏ chữ trên đồ vật)</label> <label class="chk muted" title="Giữ cả chữ đứng yên suốt video (thường là logo/watermark)"><input type="checkbox" id="ocrStatic"> Dịch cả logo cố định</label>
       <span class="muted" id="ovInfo"></span>
     </div>
     <div class="row" id="ovAll" style="margin:6px 0;gap:8px;align-items:center;flex-wrap:wrap">
@@ -480,7 +480,7 @@ function ocrUi(d){const o=(d.meta&&d.meta.ocr)||{},st=d.status||{};$('btnOcr').d
   if(st.step=='ocr'&&st.busy)window._ocrRun=true;
   if(window._ocrRun&&!st.busy){window._ocrRun=false;loadOvs()}}
 async function runOcr(){if(!JOB)return;if(OVS.some(o=>o.auto)&&!confirm('Dò lại sẽ thay toàn bộ chữ tự động cũ (giữ chữ chèn tay). Tiếp tục?'))return;
-  await saveOvs();try{await post(`/api/job/${JOB}/ocr`,{key:$('key').value.trim(),model:$('gModel').value,target:$('target').value,keepStatic:$('ocrStatic').checked});window._ocrRun=true;refresh()}
+  await saveOvs();try{await post(`/api/job/${JOB}/ocr`,{key:$('key').value.trim(),model:$('gModel').value,target:$('target').value,keepStatic:$('ocrStatic').checked,subsOnly:$('ocrSubs').checked});window._ocrRun=true;refresh()}
   catch(e){$('stMsg').innerHTML=`<span class="err">${esc(e.message)}</span>`}}
 async function clearOcr(){if(!confirm('Xóa toàn bộ chữ tự động? (chữ chèn tay giữ nguyên)'))return;await post(`/api/job/${JOB}/ocr-clear`,{});await loadOvs();refresh()}
 function drawOvList(){
