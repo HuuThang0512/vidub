@@ -45,6 +45,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 #ovLayer{position:absolute;inset:0;pointer-events:none;z-index:3}
 .obox{position:absolute;pointer-events:auto;cursor:move;display:flex;align-items:center;justify-content:center;text-align:center;white-space:pre;line-height:1.3;font-weight:700;outline:1px dashed rgba(255,255,255,.5);overflow:hidden;user-select:none}
 .obox.sel{outline:2px solid var(--acc)}
+.otb{position:absolute;z-index:5;display:flex;gap:4px;pointer-events:auto}.otb button{padding:3px 8px;font-size:12px;border-radius:6px;background:#e5484d;color:#fff;border:0;cursor:pointer}.otb button:last-child{background:#333}
 .obadge{display:inline-block;font-size:11px;padding:1px 6px;border-radius:8px;background:var(--acc);color:#000;margin-bottom:3px;white-space:nowrap}
 .obox .rs{position:absolute;right:0;bottom:0;width:14px;height:14px;background:var(--acc);cursor:nwse-resize;border-radius:3px 0 0 0}
 .otbl td{vertical-align:top;padding:4px}.otbl input[type=number]{width:62px}.otbl tr.sel{background:rgba(255,122,69,.08)}
@@ -473,7 +474,7 @@ function ovApplyAll(){const w=$('allWho').value;let n=0;OVS.forEach(o=>{if(w=='a
 function ovSet(k,f,v){OVS[k][f]=v;if(f=='start'||f=='end'){OVS[k][f]=Math.max(0,+v||0)}ovChanged()}
 function ovNow(k,f){OVS[k][f]=+($('vid').currentTime||0).toFixed(1);drawOvList();ovChanged()}
 function ovDelSame(k){const o=OVS[k],key=(o.orig||o.src||o.text||'').trim();const n=OVS.filter(x=>((x.orig||x.src||x.text||'').trim()==key)).length;if(!confirm('Xóa '+n+' ô có cùng chữ gốc này?'))return;OVS=OVS.filter(x=>(x.orig||x.src||x.text||'').trim()!=key);ovSel=-1;drawOvList();ovChanged()}
-function ovDel(k){if(!confirm('Xóa ô chữ này?'))return;OVS.splice(k,1);ovSel=-1;drawOvList();ovChanged()}
+function ovDel(k,q){if(!q&&!confirm('Xóa ô chữ này?'))return;OVS.splice(k,1);ovSel=-1;drawOvList();ovChanged()}
 function ovGo(k){ovSel=k;showTab('in');$('vid').pause();$('vid').currentTime=OVS[k].start+.05;drawOvList();drawOvBoxes()}
 function ocrDiaOpt(){return $('ocrDiaBox').classList.contains('hide')?null:$('ocrDia').checked}
 function ocrUi(d){const o=(d.meta&&d.meta.ocr)||{},st=d.status||{};$('btnOcr').disabled=!!st.busy||!JOB;
@@ -522,10 +523,17 @@ function drawOvBoxes(){
         if(resize){o.w=Math.min(1-o.x,Math.max(.03,o0.w+dx));o.h=Math.min(1-o.y,Math.max(.03,o0.h+dy))}
         else{o.x=Math.min(1-o.w,Math.max(0,o0.x+dx));o.y=Math.min(1-o.h,Math.max(0,o0.y+dy))}
         drawOvBoxes()};
-      d.onpointerup=()=>{d.onpointermove=null;drawOvList();ovChanged()}};
-    if(o.mode=='outline'){d.style.background='transparent';d.style.textShadow='0 0 3px #000,0 0 2px #000,0 0 1px #000'}if(o.mode=='blur'){d.style.background='rgba(0,0,0,.08)';d.style.backdropFilter='blur(6px)';d.style.textShadow='0 0 3px #000,0 0 2px #000'}if(o.mode=='edge'){d.style.top=P.y+((o.y+o.h/2)<.5?.03:.97-o.h)*P.h+'px'}if(o.bord&&(o.bordW??1)>0){const b=Math.max(1,fs*.06*(o.bordW??1)),c=o.bord;d.style.textShadow=`${b}px 0 ${c},-${b}px 0 ${c},0 ${b}px ${c},0 -${b}px ${c},${b}px ${b}px ${c},-${b}px -${b}px ${c},${b}px -${b}px ${c},-${b}px ${b}px ${c}`}L.appendChild(d)});
+      d.onpointerup=()=>{d.onpointermove=null;drawOvList();ovChanged();const r=$('ovBody').rows[k];if(r)r.scrollIntoView({block:'nearest',behavior:'smooth'})}};
+    if(o.mode=='outline'){d.style.background='transparent';d.style.textShadow='0 0 3px #000,0 0 2px #000,0 0 1px #000'}if(o.mode=='blur'){d.style.background='rgba(0,0,0,.08)';d.style.backdropFilter='blur(6px)';d.style.textShadow='0 0 3px #000,0 0 2px #000'}if(o.mode=='edge'){d.style.top=P.y+((o.y+o.h/2)<.5?.03:.97-o.h)*P.h+'px'}if(o.bord&&(o.bordW??1)>0){const b=Math.max(1,fs*.06*(o.bordW??1)),c=o.bord;d.style.textShadow=`${b}px 0 ${c},-${b}px 0 ${c},0 ${b}px ${c},0 -${b}px ${c},${b}px ${b}px ${c},-${b}px -${b}px ${c},${b}px -${b}px ${c},-${b}px ${b}px ${c}`}if(ovSel>=0&&k!=ovSel)d.style.opacity='.3';L.appendChild(d);
+    if(k==ovSel){const tb=document.createElement('div');tb.className='otb';
+      Object.assign(tb.style,{left:P.x+o.x*P.w+'px',top:Math.max(0,P.y+o.y*P.h-30)+'px'});
+      tb.innerHTML=`<button title="Xóa ô này (phím Delete)">🗑 Xóa</button><button title="Xóa mọi ô cùng chữ gốc">🗑×all</button><button title="Bỏ chọn (Esc)">✕</button>`;
+      const [b1,b2,b3]=tb.children;tb.onpointerdown=e=>e.stopPropagation();
+      b1.onclick=()=>ovDel(k,true);b2.onclick=()=>ovDelSame(k);b3.onclick=()=>{ovSel=-1;drawOvList();drawOvBoxes()};L.appendChild(tb)}});
 }
 $('vid').addEventListener('timeupdate',()=>drawOvBoxes());
+document.addEventListener('keydown',e=>{if(ovSel<0||/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName))return;
+  if(e.key=='Delete'||e.key=='Backspace'){e.preventDefault();ovDel(ovSel,true)}else if(e.key=='Escape'){ovSel=-1;drawOvList();drawOvBoxes()}});
 $('vid').addEventListener('seeked',()=>drawOvBoxes());
 window.addEventListener('resize',()=>setTimeout(drawOvBoxes,50));
 async function realPreview(){
