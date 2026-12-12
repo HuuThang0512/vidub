@@ -608,14 +608,15 @@ def ov_blur_vf():
     groups = []
     for (x, y, bw, bh, a, b, W0, H0) in sorted(OV_BLUR, key=lambda r: r[1]):
         for g in groups:
-            if abs((g['y'] + g['h'] / 2) - (y + bh / 2)) < max(g['h'], bh) * .6:
+            if (abs((g['y'] + g['h'] / 2) - (y + bh / 2)) < min(g['h'], bh) * .5 and max(g['y'] + g['h'], y + bh) - min(g['y'], y) <= min(g['h'], bh) * 1.6
+                    and min(g['x'] + g['w'], x + bw) - max(g['x'], x) > -min(g['h'], bh)):
                 x2, y2 = max(g['x'] + g['w'], x + bw), max(g['y'] + g['h'], y + bh)
                 g['x'], g['y'] = min(g['x'], x), min(g['y'], y); g['w'], g['h'] = x2 - g['x'], y2 - g['y']
                 g['t'].append((a, b)); break
         else:
             groups.append({'x': x, 'y': y, 'w': bw, 'h': bh, 't': [(a, b)], 'W': W0, 'H': H0})
     out = ''
-    for i, g in enumerate(groups[:12]):
+    for i, g in enumerate(groups[:40]):
         ts = sorted(g['t']); m = []
         for a, b in ts:
             if m and a <= m[-1][1] + .05: m[-1][1] = max(m[-1][1], b)
