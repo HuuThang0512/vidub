@@ -677,7 +677,7 @@ def build_overlay_ass(path, ovs, w, h, t0=None):
             ev.append(f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Box,,0,0,0,,{{\\an7\\pos({x:.0f},{y:.0f})\\1c&H{bg}&\\1a&H{ba:02X}&\\bord0\\shad0\\p1}}'
                       f'm 0 0 l {bw:.0f} 0 {bw:.0f} {bh:.0f} 0 {bh:.0f}{{\\p0}}')
         fnm = re.sub(r'[{}\\\\]', '', str(o.get('font') or 'Arial'))
-        if txt: ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},Note,,0,0,0,,{{\\an{al}\\pos({tx:.0f},{y + bh / 2:.0f})\\fn{fnm}\\fs{fs}\\1c&H{col}&' + ('\\b0\\bord0\\shad0\\q2' if tight else '') + (f'\\bord{max(2, fs * .09):.1f}\\3c&H000000&\\shad1' if mode in ('outline', 'blur') else '') + '}' + r'\N'.join(lines))
+        if txt: ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},Note,,0,0,0,,{{\\an{al}\\pos({tx:.0f},{y + bh / 2:.0f})\\fn{fnm}\\fs{fs}\\1c&H{col}&' + ('\\b0\\bord0\\shad0\\q2' if tight else '') + (f'\\bord{max(1.5, fs * .09 * float(o.get("bordW", 1))):.1f}\\3c&H{ass_color(o.get("bord") or "#000000", 1.0)[4:]}&\\shad1' if (o.get('bord') or mode in ('outline', 'blur')) and float(o.get('bordW', 1)) > 0 else '') + '}' + r'\N'.join(lines))
     font = (ovs[0].get('font') if ovs else None) or 'Arial'
     hdr = f"""[Script Info]
 ScriptType: v4.00+
