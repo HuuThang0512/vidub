@@ -241,7 +241,7 @@ def gemini_models(key):
     return names
 
 FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite']
-BUSY = ('503', '504', 'UNAVAILABLE', 'DEADLINE_EXCEEDED', 'overloaded', 'high demand', 'timed out', 'Timeout')
+BUSY = ('429', 'RESOURCE_EXHAUSTED', '503', '504', 'UNAVAILABLE', 'DEADLINE_EXCEEDED', 'overloaded', 'high demand', 'timed out', 'Timeout')
 
 def gem_call(key, model, prompt, want_json=True, temperature=0.3):
     """Gemini call; if the chosen model is overloaded / times out, automatically try backup models."""
@@ -255,6 +255,8 @@ def gem_call(key, model, prompt, want_json=True, temperature=0.3):
             last = e
             if not any(x in str(e) for x in BUSY) and 'NOT_FOUND' not in str(e) and '404' not in str(e): raise
             print('Gemini', m, 'busy/unavailable -> trying next model:', str(e)[:80])
+    if '429' in str(last) or 'RESOURCE_EXHAUSTED' in str(last):
+        raise RuntimeError('Key Gemini miễn phí đã hết lượt gọi hôm nay (mọi model). Đợi sang ngày mai, thêm key Gemini khác, hoặc bật thanh toán cho key.')
     raise last
 
 def _gem_call1(key, model, prompt, want_json, temperature):
