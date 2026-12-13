@@ -602,6 +602,14 @@ def get_ovs(j):
     return json.load(open(p, encoding='utf-8')) if os.path.exists(p) else []
 
 OV_BLUR = []
+def _rr(W, H, r):
+    """ASS drawing path: rectangle W x H with rounded corners r."""
+    r = max(0.0, min(r, W / 2, H / 2))
+    if r < 1: return f'm 0 0 l {W:.0f} 0 {W:.0f} {H:.0f} 0 {H:.0f}'
+    c = r * .448
+    return (f'm {r:.1f} 0 l {W-r:.1f} 0 b {W-c:.1f} 0 {W:.1f} {c:.1f} {W:.1f} {r:.1f} l {W:.1f} {H-r:.1f} '
+            f'b {W:.1f} {H-c:.1f} {W-c:.1f} {H:.1f} {W-r:.1f} {H:.1f} l {r:.1f} {H:.1f} b {c:.1f} {H:.1f} 0 {H-c:.1f} 0 {H-r:.1f} '
+            f'l 0 {r:.1f} b 0 {c:.1f} {c:.1f} 0 {r:.1f} 0')
 def ov_blur_vf():
     """Real blur of the original text area for boxes in 'blur' mode. Boxes at the same height are
     merged into ONE blur band (union rect, many time ranges) - one filter per band keeps render fast."""
@@ -674,9 +682,10 @@ def build_overlay_ass(path, ovs, w, h, t0=None):
         if mode == 'edge':
             y = h * .03 if y + bh / 2 < h / 2 else h - bh - h * .03
         if mode == 'blur': OV_BLUR.append((x, y, bw, bh, a, b, w, h))
+        pp = float(o.get('pad', 0)) * h / 1080; rr_ = float(o.get('radius', 0)) * h / 1080
         if mode in ('box', 'edge') and float(o.get('bgOpacity', .75)) > 0:
-            ev.append(f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Box,,0,0,0,,{{\\an7\\pos({x:.0f},{y:.0f})\\1c&H{bg}&\\1a&H{ba:02X}&\\bord0\\shad0\\p1}}'
-                      f'm 0 0 l {bw:.0f} 0 {bw:.0f} {bh:.0f} 0 {bh:.0f}{{\\p0}}')
+            ev.append(f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Box,,0,0,0,,{{\\an7\\pos({x-pp:.0f},{y-pp:.0f})\\1c&H{bg}&\\1a&H{ba:02X}&\\bord0\\shad0\\p1}}'
+                      + _rr(bw + 2 * pp, bh + 2 * pp, rr_) + '{\\p0}')
         fnm = re.sub(r'[{}\\\\]', '', str(o.get('font') or 'Arial'))
         if txt: ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},Note,,0,0,0,,{{\\an{al}\\pos({tx:.0f},{y + bh / 2:.0f})\\fn{fnm}\\fs{fs}\\1c&H{col}&' + ('\\b0\\bord0\\shad0\\q2' if tight else '') + (f'\\bord{max(1.5, fs * .09 * float(o.get("bordW", 1))):.1f}\\3c&H{ass_color(o.get("bord") or "#000000", 1.0)[4:]}&\\shad1' if (o.get('bord') or mode in ('outline', 'blur')) and float(o.get('bordW', 1)) > 0 else '') + '}' + r'\N'.join(lines))
     font = (ovs[0].get('font') if ovs else None) or 'Arial'
