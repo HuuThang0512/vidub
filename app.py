@@ -240,6 +240,7 @@ def gemini_models(key):
             names.append(n)
     return names
 
+KEY_MODELS = {}
 FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite']
 BUSY = ('429', 'RESOURCE_EXHAUSTED', '503', '504', 'UNAVAILABLE', 'DEADLINE_EXCEEDED', 'overloaded', 'high demand', 'timed out', 'Timeout')
 
@@ -247,6 +248,13 @@ def gem_call(key, model, prompt, want_json=True, temperature=0.3):
     """Gemini call; if the chosen model is overloaded / times out, automatically try backup models."""
     model = model or FALLBACK_MODELS[0]
     chain = [model] + [m for m in FALLBACK_MODELS if m != model]
+    try:  # also every other text model this key can use (each has its own free quota)
+        if key not in KEY_MODELS: KEY_MODELS[key] = gemini_models(key)
+        ok = [m for m in KEY_MODELS[key] if not any(x in m for x in ('banana', 'robotics', 'computer-use', 'transcribe', 'customtools'))]
+        extra = [m for m in ok if m not in chain and 'pro' not in m and 'preview' not in m]
+        extra += [m for m in ok if m not in chain and m not in extra]
+        chain += extra
+    except Exception: pass
     last = None
     for m in chain:
         try:
