@@ -518,13 +518,15 @@ function drawOvBoxes(){
       textShadow:'0 0 2px #000,0 0 2px #000',fontFamily:'Arial'});
     d.textContent=lines.map(l=>l.trim()).join('\n');
     const rs=document.createElement('i');rs.className='rs';d.appendChild(rs);
-    d.onpointerdown=e=>{e.preventDefault();e.stopPropagation();ovSel=k;$('vid').pause();const resize=e.target===rs;
+    d.onpointerdown=e=>{e.preventDefault();e.stopPropagation();const was=ovSel;ovSel=k;$('vid').pause();if(was!=k){L.querySelectorAll('.obox').forEach(x=>x.style.opacity=x===d?'':'.3');d.classList.add('sel')}const resize=e.target===rs;
       const sx=e.clientX,sy=e.clientY,o0={...o};d.setPointerCapture(e.pointerId);
       d.onpointermove=ev=>{const dx=(ev.clientX-sx)/P.w,dy=(ev.clientY-sy)/P.h;
         if(resize){o.w=Math.min(1-o.x,Math.max(.03,o0.w+dx));o.h=Math.min(1-o.y,Math.max(.03,o0.h+dy))}
         else{o.x=Math.min(1-o.w,Math.max(0,o0.x+dx));o.y=Math.min(1-o.h,Math.max(0,o0.y+dy))}
-        drawOvBoxes()};
-      d.onpointerup=()=>{d.onpointermove=null;drawOvList();ovChanged();const r=$('ovBody').rows[k];if(r)r.scrollIntoView({block:'nearest',behavior:'smooth'})}};
+        const pp=(o.pad||0)*P.h/(window._vh||1080);
+        d.style.left=P.x+o.x*P.w-pp+'px';d.style.top=P.y+o.y*P.h-pp+'px';d.style.width=o.w*P.w+2*pp+'px';d.style.height=o.h*P.h+2*pp+'px';
+        const tb=L.querySelector('.otb');if(tb){tb.style.left=P.x+o.x*P.w+'px';tb.style.top=Math.max(0,P.y+o.y*P.h-30)+'px'}};
+      d.onpointerup=d.onpointercancel=()=>{d.onpointermove=null;drawOvBoxes();drawOvList();ovChanged();const r=$('ovBody').rows[k];if(r)r.scrollIntoView({block:'nearest',behavior:'smooth'})}};
     if(o.mode=='outline'){d.style.background='transparent';d.style.textShadow='0 0 3px #000,0 0 2px #000,0 0 1px #000'}if(o.mode=='blur'){d.style.background='rgba(0,0,0,.08)';d.style.backdropFilter='blur(6px)';d.style.textShadow='0 0 3px #000,0 0 2px #000'}if(o.mode=='edge'){d.style.top=P.y+((o.y+o.h/2)<.5?.03:.97-o.h)*P.h+'px'}if(o.bord&&(o.bordW??1)>0){const b=Math.max(1,fs*.06*(o.bordW??1)),c=o.bord;d.style.textShadow=`${b}px 0 ${c},-${b}px 0 ${c},0 ${b}px ${c},0 -${b}px ${c},${b}px ${b}px ${c},-${b}px -${b}px ${c},${b}px -${b}px ${c},-${b}px ${b}px ${c}`}{const sc=P.h/(window._vh||1080),pp=(o.pad||0)*sc;if(pp){d.style.left=parseFloat(d.style.left)-pp+'px';d.style.top=parseFloat(d.style.top)-pp+'px';d.style.width=bw+2*pp+'px';d.style.height=bh+2*pp+'px'}d.style.borderRadius=(o.radius||0)*sc+'px'}if(ovSel>=0&&k!=ovSel)d.style.opacity='.3';L.appendChild(d);
     if(k==ovSel){const tb=document.createElement('div');tb.className='otb';
       Object.assign(tb.style,{left:P.x+o.x*P.w+'px',top:Math.max(0,P.y+o.y*P.h-30)+'px'});
