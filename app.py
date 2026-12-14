@@ -1260,15 +1260,16 @@ def do_render(j, opt):
                             os.path.join(d, 'input.mp4')], capture_output=True, text=True).stdout.strip() != ''
     rm = opt.get('removeMusic') or {}
     src_a = '0:a'; n0 = 1
-    if has_a and rm.get('on') and bgv > 0:
+    nv = bool(opt.get('removeVoice'))
+    if has_a and (rm.get('on') or nv) and bgv > 0:
         kd = float(rm.get('drums', 60)) / 100; ko = float(rm.get('other', 35)) / 100
-        cw = os.path.join(d, f'clean_{int(kd*100)}_{int(ko*100)}.wav')
+        cw = os.path.join(d, 'music_only.wav' if nv else f'clean_{int(kd*100)}_{int(ko*100)}.wav')
         if not os.path.exists(cw):
             import separate
             status(j, progress=81, msg='Đang chuẩn bị model tách nhạc (lần đầu tải ~80MB, có thể mất vài phút)...')
             separate.separate(os.path.join(d, 'input.mp4'), cw + '.tmp.wav', kd, ko,
-                              progress=lambda f: status(j, msg=f'Đang tách bỏ nhạc gốc... {int(f * 100)}%'),
-                              cancel=lambda: check(j))
+                              progress=lambda f: status(j, msg=(f'Đang tách bỏ giọng gốc... {int(f * 100)}%' if nv else f'Đang tách bỏ nhạc gốc... {int(f * 100)}%')),
+                              cancel=lambda: check(j), no_voice=nv)
             os.replace(cw + '.tmp.wav', cw)
         cmd += ['-i', os.path.basename(cw)]; src_a = '1:a'; n0 = 2
     if dub or use_music or src_a != '0:a':

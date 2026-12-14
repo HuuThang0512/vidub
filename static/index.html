@@ -223,6 +223,7 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
     </div>
     <div class="row">
       <label class="chk"><input type="checkbox" id="rmOn"> 🎚 Bỏ nhạc gốc, giữ tiếng động</label>
+      <label class="chk" title="AI tách bỏ giọng người nói trong video, chỉ giữ nhạc nền + tiếng động. Kéo Âm lượng tiếng gốc lên để nhạc to hơn mà không lẫn giọng gốc."><input type="checkbox" id="rvOn"> 🎵 Bỏ giọng gốc, giữ nhạc</label>
     </div>
     <div class="row hide" id="rmRow">
       <div class="f"><label>Giữ tiếng gõ/chặt <span class="val" id="rdV"></span></label><input type="range" id="rmDrums" min="0" max="100" step="5" value="60"></div>
@@ -357,7 +358,7 @@ const post=(u,b)=>api(u,{method:'POST',body:JSON.stringify(b||{})});
 const fmt=s=>{s=+s;const m=Math.floor(s/60);return m+':'+String(Math.floor(s%60)).padStart(2,'0')};
 
 // ---------- settings persistence ----------
-const SET_IDS=['voiceOcr','wModel','wLang','prov','gModel','target','ctx','vLocale','voice','rate','pitch','bgVol','maxSpeed','font','size','color','outlineColor','outlineWidth','shadow','bg','bgOpacity','position','margin','bold','italic','upper','dub','burn','maxChars','maxLines','blurOn','blurBottom','blurHeight','blurStrength','aspect','fit','cropX','pronoun','tstyle','glossary','subMode','hlColor','chunkWords','musOn','musVol','musDuck','rmOn','rmDrums','rmOther','cropOn','cropBottom','cropTop','cropLeft','cropRight'];
+const SET_IDS=['rvOn','voiceOcr','wModel','wLang','prov','gModel','target','ctx','vLocale','voice','rate','pitch','bgVol','maxSpeed','font','size','color','outlineColor','outlineWidth','shadow','bg','bgOpacity','position','margin','bold','italic','upper','dub','burn','maxChars','maxLines','blurOn','blurBottom','blurHeight','blurStrength','aspect','fit','cropX','pronoun','tstyle','glossary','subMode','hlColor','chunkWords','musOn','musVol','musDuck','rmOn','rmDrums','rmOther','cropOn','cropBottom','cropTop','cropLeft','cropRight'];
 function saveSettings(){const o={mode:MODE};SET_IDS.forEach(i=>{const e=$(i);o[i]=e.type=='checkbox'?e.checked:e.value});localStorage.vidub=JSON.stringify(o)}
 function loadSettings(){try{const o=JSON.parse(localStorage.vidub||'{}');SET_IDS.forEach(i=>{if(o[i]===undefined)return;const e=$(i);if(e.type=='checkbox')e.checked=o[i];else if(e.tagName=='SELECT'&&![...e.options].some(x=>x.value==o[i])){const op=new Option(o[i],o[i]);e.add(op);e.value=o[i]}else e.value=o[i]});if(o.mode)setMode(o.mode,true)}catch(e){}}
 
@@ -651,7 +652,7 @@ async function sample(){
 // ---------- render ----------
 async function render(){
   if(dirty)await saveSegs();await saveOvs();window._rendering=true;
-  await post(`/api/job/${JOB}/render`,{voice:$('voice').value,rate:+$('rate').value,pitch:+$('pitch').value,bgVolume:+$('bgVol').value,maxSpeed:+$('maxSpeed').value,dub:$('dub').checked,voiceOcr:$('voiceOcr').checked,burn:$('burn').checked,ocrDialogue:ocrDiaOpt(),style:style(),blur:blurOpt(),frame:frameOpt(),crop:cropOpt(),removeMusic:{on:$('rmOn').checked,drums:+$('rmDrums').value,other:+$('rmOther').value},music:{on:$('musOn').checked,volume:+$('musVol').value,duck:$('musDuck').checked}});
+  await post(`/api/job/${JOB}/render`,{voice:$('voice').value,rate:+$('rate').value,pitch:+$('pitch').value,bgVolume:+$('bgVol').value,maxSpeed:+$('maxSpeed').value,dub:$('dub').checked,voiceOcr:$('voiceOcr').checked,burn:$('burn').checked,ocrDialogue:ocrDiaOpt(),style:style(),blur:blurOpt(),frame:frameOpt(),crop:cropOpt(),removeVoice:$('rvOn').checked,removeMusic:{on:$('rmOn').checked,drums:+$('rmDrums').value,other:+$('rmOther').value},music:{on:$('musOn').checked,volume:+$('musVol').value,duck:$('musDuck').checked}});
   refresh();
 }
 

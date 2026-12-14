@@ -3,7 +3,7 @@
 Output: <out_wav> = vocals + drums*kd + other*ko (bass = mostly music -> dropped)."""
 import sys, os, subprocess, numpy as np
 
-def separate(in_media, out_wav, keep_drums=0.6, keep_other=0.35, progress=None, cancel=None):
+def separate(in_media, out_wav, keep_drums=0.6, keep_other=0.35, progress=None, cancel=None, no_voice=False):
     import torch, soundfile as sf
     from demucs.pretrained import get_model
     from demucs.apply import apply_model
@@ -25,7 +25,7 @@ def separate(in_media, out_wav, keep_drums=0.6, keep_other=0.35, progress=None, 
     y = torch.cat(out, dim=-1) * s + m
     names = model.sources  # ['drums','bass','other','vocals']
     st = {k: y[i] for i, k in enumerate(names)}
-    mix = st['vocals'] + keep_drums * st['drums'] + keep_other * st['other']
+    mix = (st['drums'] + st['bass'] + st['other']) if no_voice else (st['vocals'] + keep_drums * st['drums'] + keep_other * st['other'])
     sf.write(out_wav, mix.numpy().T, sr)
     return out_wav
 
