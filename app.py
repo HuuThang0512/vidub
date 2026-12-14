@@ -1161,6 +1161,11 @@ def tts(text, out, voice, rate, pitch, on_wait=None, cancel=None):
 
 def do_render(j, opt):
     d = jdir(j); segs = [s for s in get_segs(j) if (s.get('tgt') or '').strip()]
+    voice_ocr = bool(opt.get('voiceOcr'))
+    if voice_ocr:  # read the translated ON-SCREEN subtitles, each one at the moment it appears
+        segs = sorted(({'start': float(x['start']), 'end': float(x['end']), 'tgt': ' '.join((x.get('text') or '').split())}
+                       for x in get_ovs(j) if x.get('auto') and x.get('kind') == 'dialogue' and (x.get('text') or '').strip()), key=lambda x: x['start'])
+        if not segs: raise RuntimeError('Chưa có phụ đề trên hình nào được dịch. Bấm 🔎 Tự dịch chữ trên hình trước.')
     if not segs and not get_ovs(j): raise RuntimeError('Chưa có câu nào được dịch')
     src = os.path.join(d, 'input.mp4'); total, w0, h0 = probe(src)
     _bx = crop_box(opt, w0, h0); w, h = (_bx[2], _bx[3]) if _bx else (w0, h0)
@@ -1181,7 +1186,7 @@ def do_render(j, opt):
             nxt_start = segs[k + 1]['start'] if k + 1 < len(segs) else None
             long_unit = segs[cur[-1]]['end'] - segs[cur[0]]['start'] > 30 or len(cur) >= 4
             gap = (nxt_start - s['end']) if nxt_start is not None else 99
-            if END.search(s['tgt'].strip()) or nxt_start is None or long_unit or gap > 2.5:
+            if voice_ocr or END.search(s['tgt'].strip()) or nxt_start is None or long_unit or gap > 2.5:
                 units.append(cur); cur = []
         if cur: units.append(cur)
         tag = re.sub(r'[^\w]', '', f"{voice}{rate}{pitch}")
@@ -1232,6 +1237,7 @@ def do_render(j, opt):
     items = stabilize(split_items(stabilize(items), maxc), min_dur=0.9)
     items = [(a, min(b_, total), *r) for a, b_, *r in items if a < total]
     burn = opt.get('burn', True)
+    if voice_ocr: items = []; burn = False  # text is already on screen (auto boxes)
     ovs, use_ocr = ovs_for_render(get_ovs(j), opt, w0, h0, meta(j))
     if use_ocr:  # on-screen subs already translated in place -> skip whisper subs at the same moments (no double subs)
         dia = [(float(o['start']), float(o['end'])) for o in ovs if o.get('auto') and o.get('kind') == 'dialogue']
