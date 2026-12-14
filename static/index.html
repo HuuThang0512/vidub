@@ -186,6 +186,7 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
     <div class="row">
       <button onclick="addOv()" id="btnAddOv" disabled>➕ Thêm chữ tại đây</button>
       <button onclick="runOcr()" id="btnOcr" disabled title="Tự dò chữ có sẵn trong video (phụ đề gốc, công thức...), Gemini đọc + dịch rồi đặt đè đúng chỗ">🔎 Tự dịch chữ trên hình</button>
+      <button onclick="pickBox()" id="btnPick" title="Kéo khung quanh 1 dòng sub chưa được dịch trên video, app tự đọc + dịch + tìm thời gian hiện">🎯 Chọn sub để dịch</button>
       <button onclick="clearOcr()" id="btnOcrClr" class="hide" title="Xóa các ô chữ do máy tự tạo, giữ chữ chèn tay">🧹 Xóa chữ tự động</button>
       <label class="chk" title="Chỉ dịch dòng phụ đề thoại (dải chữ lặp lại ở cùng 1 chỗ). Bỏ qua chữ trên nồi cơm, nút bấm, bao bì, tiêu đề..."><input type="checkbox" id="ocrSubs" checked> Chỉ dịch phụ đề (bỏ chữ trên đồ vật)</label> <label class="chk muted" title="Giữ cả chữ đứng yên suốt video (thường là logo/watermark)"><input type="checkbox" id="ocrStatic"> Dịch cả logo cố định</label>
       <span class="muted" id="ovInfo"></span>
@@ -483,6 +484,21 @@ function ocrUi(d){const o=(d.meta&&d.meta.ocr)||{},st=d.status||{};$('btnOcr').d
   $('ocrDiaBox').classList.toggle('hide',!o.dialogue);
   if(st.step=='ocr'&&st.busy)window._ocrRun=true;
   if(window._ocrRun&&!st.busy){window._ocrRun=false;loadOvs()}}
+function pickBox(){if(!JOB||!window._pic)return;$('vid').pause();showTab('in');const L=$('ovLayer'),P=window._pic;
+  $('stMsg').textContent='🎯 Kéo chuột vẽ khung ôm dòng sub cần dịch trên video (Esc để hủy)';
+  const cv=document.createElement('div');Object.assign(cv.style,{position:'absolute',left:P.x+'px',top:P.y+'px',width:P.w+'px',height:P.h+'px',cursor:'crosshair',zIndex:9,pointerEvents:'auto',background:'rgba(0,0,0,.15)'});
+  const r=document.createElement('div');Object.assign(r.style,{position:'absolute',border:'2px dashed #ff7a45',background:'rgba(255,122,69,.15)'});cv.appendChild(r);L.appendChild(cv);
+  const esc_=e=>{if(e.key=='Escape'){cv.remove();document.removeEventListener('keydown',esc_);$('stMsg').textContent=''}};document.addEventListener('keydown',esc_);
+  let sx,sy;cv.onpointerdown=e=>{e.stopPropagation();const b=cv.getBoundingClientRect();sx=e.clientX-b.left;sy=e.clientY-b.top;cv.setPointerCapture(e.pointerId);
+    cv.onpointermove=ev=>{const x=ev.clientX-b.left,y=ev.clientY-b.top;Object.assign(r.style,{left:Math.min(x,sx)+'px',top:Math.min(y,sy)+'px',width:Math.abs(x-sx)+'px',height:Math.abs(y-sy)+'px'})};
+    cv.onpointerup=async ev=>{cv.onpointermove=null;const x=ev.clientX-b.left,y=ev.clientY-b.top;document.removeEventListener('keydown',esc_);
+      const box={x:Math.max(0,Math.min(x,sx)/P.w),y:Math.max(0,Math.min(y,sy)/P.h),w:Math.abs(x-sx)/P.w,h:Math.abs(y-sy)/P.h};cv.remove();
+      if(box.w<.02||box.h<.01){$('stMsg').textContent='Khung nhỏ quá, bấm 🎯 rồi kéo lại';return}
+      $('stMsg').textContent='⏳ Đang đọc + dịch vùng đã chọn...';
+      try{const res=await post(`/api/job/${JOB}/ocr-box`,{...box,time:$('vid').currentTime,key:$('key').value.trim(),model:$('gModel').value,target:$('target').value});
+        OVS.push(res.overlay);ovSel=OVS.length-1;drawOvList();drawOvBoxes();ovChanged();
+        $('stMsg').textContent=`✅ ${res.overlay.src} → ${res.overlay.text} (${res.overlay.start}s–${res.overlay.end}s)`}
+      catch(e){$('stMsg').innerHTML=`<span class="err">${esc(e.message)}</span>`}}}}
 async function runOcr(){if(!JOB)return;if(OVS.some(o=>o.auto)&&!confirm('Dò lại sẽ thay toàn bộ chữ tự động cũ (giữ chữ chèn tay). Tiếp tục?'))return;
   await saveOvs();try{await post(`/api/job/${JOB}/ocr`,{key:$('key').value.trim(),model:$('gModel').value,target:$('target').value,keepStatic:$('ocrStatic').checked,subsOnly:$('ocrSubs').checked});window._ocrRun=true;refresh()}
   catch(e){$('stMsg').innerHTML=`<span class="err">${esc(e.message)}</span>`}}

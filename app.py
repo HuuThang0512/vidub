@@ -1540,6 +1540,54 @@ def ocr_route(j):
     ok = run_bg(j, do_ocr, key, d.get('model') or c.get('model') or 'gemini-2.5-flash', d.get('target', 'vi'), d)
     return jsonify({'ok': ok})
 
+@app.post('/api/job/<j>/ocr-box')
+def ocr_box(j):
+    """User drew a box on the video: OCR that area, find how long the text stays, translate, return one overlay."""
+    import cv2, difflib
+    d = request.json or {}; c = load_cfg(); key = d.get('key') or c.get('key')
+    if not key: return jsonify({'error': 'Chưa nhập Google API key (Gemini)'}), 400
+    t = float(d.get('time', 0)); bx, by, bw, bh = (float(d[k]) for k in ('x', 'y', 'w', 'h'))
+    cap = cv2.VideoCapture(os.path.join(jdir(j), 'input.mp4'))
+    total = cap.get(cv2.CAP_PROP_FRAME_COUNT) / max(1, cap.get(cv2.CAP_PROP_FPS))
+    eng = ocr_engine()
+    def read(tt):
+        cap.set(cv2.CAP_PROP_POS_MSEC, max(0, tt) * 1000); ok, f = cap.read()
+        if not ok: return '', None, None
+        H, W = f.shape[:2]; X, Y = int(bx * W), int(by * H); cw, ch = max(8, int(bw * W)), max(8, int(bh * H))
+        r, _ = eng(f[Y:Y + ch, X:X + cw])
+        r = [x for x in (r or []) if float(x[2]) > 0.4]
+        if not r: return '', None, (W, H)
+        xs = [p[0] for x in r for p in x[0]]; ys = [p[1] for x in r for p in x[0]]
+        r.sort(key=lambda x: (round(x[0][0][1] / max(8, ch * .25)), x[0][0][0]))
+        return ' '.join(x[1] for x in r), (X + min(xs), Y + min(ys), X + max(xs), Y + max(ys)), (W, H)
+    txt, box, wh = read(t)
+    if not txt: return jsonify({'error': 'Không đọc được chữ trong vùng này. Kéo khung rộng hơn, ôm trọn dòng chữ.'}), 400
+    same = lambda a: a and difflib.SequenceMatcher(None, a, txt).ratio() > 0.6
+    t0 = t
+    while t0 - 0.5 >= 0 and t - t0 < 15 and same(read(t0 - 0.5)[0]): t0 -= 0.5
+    t1 = t
+    while t1 + 0.5 < total and t1 - t < 15 and same(read(t1 + 0.5)[0]): t1 += 0.5
+    cap.release()
+    m = meta(j); tl = LANG_NAMES.get(d.get('target', 'vi'), d.get('target', 'vi'))
+    res = gem_call(key, d.get('model') or c.get('model'),
+                   f"This is a subtitle line read by OCR from a video frame (may contain OCR mistakes). Context: {m.get('notes') or ''}\n"
+                   f"Fix the source text if obviously misread, then translate it into {tl}, short spoken subtitle style.\n"
+                   f"OCR text: {txt}\nReturn ONLY JSON: {{\"src\": \"...\", \"tgt\": \"...\"}}", True, 0.2)
+    if isinstance(res, list): res = res[0] if res else {}
+    tgt = (res.get('tgt') or '').strip() if isinstance(res, dict) else ''
+    if not tgt: return jsonify({'error': 'Gemini không trả bản dịch, thử lại.'}), 400
+    W, H = wh; x1, y1, x2, y2 = box; ow, oh = (x2 - x1) / W, (y2 - y1) / H
+    nw = min(0.96, max(ow * 1.15, len(tgt) * oh * 0.5)); cx = (x1 + x2) / 2 / W
+    nx = min(max(0.0, cx - nw / 2), 1 - nw); pv = oh * 0.15
+    ref = next((o for o in get_ovs(j) if o.get('auto') and o.get('kind') == 'dialogue'), {})
+    ov = {'align': 'center', 'auto': True, 'bg': '#000000', 'bgOpacity': 1, 'color': '#ffffff', 'scale': 1, 'fit': 'text',
+          **{k: ref[k] for k in ('bg', 'bgOpacity', 'color', 'font', 'mode', 'pad', 'radius', 'bord', 'bordW') if k in ref},
+          'kind': 'dialogue', 'src': (res.get('src') or txt).strip(), 'text': tgt,
+          'start': round(max(0, t0 - 0.3), 2), 'end': round(min(total, t1 + 0.5), 2),
+          'x': round(nx, 4), 'y': round(max(0, y1 / H - pv), 4), 'w': round(nw, 4), 'h': round(oh + 2 * pv, 4),
+          'ox': round(x1 / W, 4), 'oy': round(y1 / H, 4), 'ow': round(ow, 4), 'oh': round(oh, 4), 'lh': round(oh, 4)}
+    return jsonify({'overlay': ov})
+
 @app.post('/api/job/<j>/ocr-clear')
 def ocr_clear(j):
     jdir(j); ovs = [o for o in get_ovs(j) if not o.get('auto')]
