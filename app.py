@@ -848,22 +848,27 @@ def ocr_group(items):
     return groups
 
 def ocr_classify(groups, H, total):
-    """Find the recurring subtitle band (many short, changing items at the same height)."""
+    """Find recurring subtitle bands (many short, changing items at the same height). A video may move its
+    subtitle row part-way through (e.g. y=0.60 for the intro, 0.67 later) -> every busy row counts."""
     cand = [g for g in groups if (g['t1'] - g['t0']) < 12 and len(g['lines']) <= 2]
-    band = None
+    bands = []
     if cand:
         buckets = {}
         for g in cand:
-            cy = (g['ubox'][1] + g['ubox'][3]) / 2 / H; buckets.setdefault(round(cy / 0.04), []).append(g)
-        kb, best = max(buckets.items(), key=lambda kv: len(kv[1]) + len(buckets.get(kv[0] - 1, [])) * .5 + len(buckets.get(kv[0] + 1, [])) * .5)
-        near = best + buckets.get(kb - 1, []) + buckets.get(kb + 1, [])
-        if len(near) >= max(6, 0.25 * len(cand)) and sum(g['t1'] - g['t0'] for g in near) > total * 0.15:
-            cys = sorted((g['ubox'][1] + g['ubox'][3]) / 2 / H for g in near)
-            band = (cys[0] - 0.03, cys[-1] + 0.03)
+            cy = (g['ubox'][1] + g['ubox'][3]) / 2 / H; buckets.setdefault(round(cy / 0.03), []).append(g)
+        used = set()
+        for kb in sorted(buckets, key=lambda k: -len(buckets[k])):
+            if kb in used: continue
+            near = [g for k in (kb - 1, kb, kb + 1) if k not in used for g in buckets.get(k, [])]
+            if len(near) >= 4 and sum(g['t1'] - g['t0'] for g in near) > min(8, total * 0.08):
+                used.update((kb - 1, kb, kb + 1))
+                cys = sorted((g['ubox'][1] + g['ubox'][3]) / 2 / H for g in near)
+                bands.append((cys[0] - 0.02, cys[-1] + 0.02))
     for g in groups:
         cy = (g['ubox'][1] + g['ubox'][3]) / 2 / H
-        g['kind'] = 'dialogue' if band and band[0] <= cy <= band[1] and (g['t1'] - g['t0']) < 15 and len(g['lines']) <= 2 else 'caption'
-    return band
+        g['kind'] = 'dialogue' if any(lo <= cy <= hi for lo, hi in bands) and (g['t1'] - g['t0']) < 15 and len(g['lines']) <= 2 else 'caption'
+    if not bands: return None
+    return (min(x[0] for x in bands), max(x[1] for x in bands))
 
 LANG_NAMES = {'vi': 'Vietnamese', 'en': 'English', 'ja': 'Japanese', 'ko': 'Korean', 'zh': 'Chinese', 'th': 'Thai', 'id': 'Indonesian',
               'fr': 'French', 'de': 'German', 'es': 'Spanish', 'ru': 'Russian'}
