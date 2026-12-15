@@ -768,7 +768,7 @@ def ocr_scan(j, step=0.5, W=960):
                     txt = (txt or '').strip(); sc = float(sc)
                     xs = [q[0] for q in pts]; ys = [q[1] for q in pts]
                     bx = (min(xs), min(ys), max(xs), max(ys))
-                    if sc < 0.6 or (bx[3] - bx[1]) < H * 0.018 or not re.search(r'\w', txt): continue
+                    if sc < 0.45 or (bx[3] - bx[1]) < H * 0.018 or not re.search(r'\w', txt): continue
                     if re.fullmatch(r'[\d\W_]+', txt): continue  # only numbers / symbols
                     res.append((bx, txt, sc))
             prev, prev_res = small, res
