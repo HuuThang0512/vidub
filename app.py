@@ -950,6 +950,9 @@ def do_ocr(j, key, model, target, opts):
     for a_, b_ in zip(dia, dia[1:]):
         if b_['start'] - a_['end'] < 0.8: a_['end'] = b_['start']
     manual = [o for o in get_ovs(j) if not o.get('auto')]
+    st = (opts or {}).get('style') or {}  # user's saved default look for auto text
+    if st:
+        for o in out: o.update({k: v for k, v in st.items() if v not in (None, '')})
     json.dump(manual + out, open(ov_path(j), 'w', encoding='utf-8'), ensure_ascii=False, indent=0)
     nd = sum(o['kind'] == 'dialogue' for o in out)
     meta(j, ocr={'dialogue': bool(band and nd), 'band': band and [round(band[0], 3), round(band[1], 3)], 'n': len(out),
