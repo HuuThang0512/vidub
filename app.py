@@ -663,6 +663,13 @@ def build_overlay_ass(path, ovs, w, h, t0=None):
         bw, bh = max(4.0, float(o.get('w', .3)) * w), max(4.0, float(o.get('h', .2)) * h)
         lines = [l.strip() for l in txt.replace('\\', '/').replace('{', '(').replace('}', ')').split('\n')]
         tight = bool(o.get('auto')) and txt
+        if tight and o.get('fit') == 'text' and not o.get('moved'):
+            # user dragged / resized the box in the editor -> its centre no longer matches the OCR box
+            ux, uy = float(o.get('x', 0)) + float(o.get('w', 0)) / 2, float(o.get('y', 0)) + float(o.get('h', 0)) / 2
+            gx, gy = float(o['ox']) + float(o['ow']) / 2, float(o['oy']) + float(o['oh']) / 2
+            if abs(ux - gx) > .03 or abs(uy - gy) > .02: o = {**o, 'moved': True}
+        if tight and o.get('moved'):
+            tight = False  # honour the box exactly where the user put it (same as the editor preview)
         if tight:
             # cover the original text only, just big enough for the Vietnamese line(s)
             if o.get('fit') == 'text':

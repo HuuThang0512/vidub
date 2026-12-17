@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="vi">
 <head>
 <meta charset="utf-8">
@@ -544,6 +544,7 @@ function drawOvBoxes(){
       d.onpointermove=ev=>{const dx=(ev.clientX-sx)/P.w,dy=(ev.clientY-sy)/P.h;
         if(resize){o.w=Math.min(1-o.x,Math.max(.03,o0.w+dx));o.h=Math.min(1-o.y,Math.max(.03,o0.h+dy))}
         else{o.x=Math.min(1-o.w,Math.max(0,o0.x+dx));o.y=Math.min(1-o.h,Math.max(0,o0.y+dy))}
+        o.moved=true;
         const pp=(o.pad||0)*P.h/(window._vh||1080);
         d.style.left=P.x+o.x*P.w-pp+'px';d.style.top=P.y+o.y*P.h-pp+'px';d.style.width=o.w*P.w+2*pp+'px';d.style.height=o.h*P.h+2*pp+'px';
         const tb=L.querySelector('.otb');if(tb){tb.style.left=P.x+o.x*P.w+'px';tb.style.top=Math.max(0,P.y+o.y*P.h-30)+'px'}};
