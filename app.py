@@ -1599,6 +1599,44 @@ def ocr_box(j):
           'ox': round(x1 / W, 4), 'oy': round(y1 / H, 4), 'ow': round(ow, 4), 'oh': round(oh, 4), 'lh': round(oh, 4)}
     return jsonify({'overlay': ov})
 
+@app.post('/api/job/<j>/thumb')
+def api_thumb(j):
+    """Thumbnail: one frame + big title text (fill, thick outline, soft glow)."""
+    d = jdir(j); b = request.get_json(force=True) or {}
+    src = os.path.join(d, 'input.mp4')
+    w, h = map(int, subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                                              'stream=width,height', '-of', 'csv=p=0', src], text=True).strip().split(',')[:2])
+    txt = (b.get('text') or '').replace('{', '(').replace('}', ')').replace('\\', '/').strip()
+    lines = [l.strip() for l in txt.split('\n') if l.strip()] or ['']
+    fs = h * float(b.get('size', 8)) / 100
+    fs = min(fs, w * .92 / (max(len(l) for l in lines) * .58 + .01))
+    y = h * float(b.get('y', 70)) / 100
+    fn = re.sub(r'[{}\\,]', '', b.get('font') or 'Arial Black')
+    c1 = ass_color(b.get('color', '#FFE14D'), 1.0)[4:]; c2 = ass_color(b.get('color2') or b.get('color', '#FFE14D'), 1.0)[4:]
+    oc = ass_color(b.get('outline', '#C8102E'), 1.0)[4:]; gc = ass_color(b.get('glow', '#FF7A00'), 1.0)[4:]
+    bo = fs * float(b.get('bord', 10)) / 100
+    body = r'\N'.join(lines)
+    pos = f'\\an5\\pos({w / 2:.0f},{y:.0f})\\fn{fn}\\fs{fs:.0f}\\b1'
+    ev = []
+    if b.get('glowOn', True):
+        ev.append(f'Dialogue: 0,0:00:00.00,9:00:00.00,T,,0,0,0,,{{{pos}\\1c&H{gc}&\\3c&H{gc}&\\bord{bo * 2.6:.1f}\\blur{fs * .35:.0f}\\shad0}}{body}')
+    ev.append(f'Dialogue: 1,0:00:00.00,9:00:00.00,T,,0,0,0,,{{{pos}\\1c&H{c1}&\\3c&H{oc}&\\bord{bo:.1f}\\shad{fs * .05:.1f}\\4c&H000000&}}{body}')
+    if c2 != c1:  # simple 2-tone: lower half in colour 2
+        ev.append(f'Dialogue: 2,0:00:00.00,9:00:00.00,T,,0,0,0,,{{{pos}\\1c&H{c2}&\\bord0\\shad0\\clip(0,{y:.0f},{w},{h})}}{body}')
+    if b.get('frame'):
+        fc = ass_color(b.get('frameColor', '#FFB000'), 1.0)[4:]; t = max(4, w * .012)
+        ev.append(f'Dialogue: 3,0:00:00.00,9:00:00.00,T,,0,0,0,,{{\\an7\\pos(0,0)\\1a&HFF&\\3c&H{fc}&\\bord{t:.0f}\\blur{t/2:.0f}\\shad0\\p1}}m {t} {t} l {w-t} {t} {w-t} {h-t} {t} {h-t}{{\\p0}}')
+    hdr = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n"
+           "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+           f"Style: T,{fn},40,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,5,0,0,0,1\n\n"
+           "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    open(os.path.join(d, 'thumb.ass'), 'w', encoding='utf-8-sig').write(hdr + '\n'.join(ev) + '\n')
+    out = os.path.join(d, 'thumbnail.jpg')
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(float(b.get('time', 0))), '-i', 'input.mp4', '-frames:v', '1',
+                        '-vf', 'ass=thumb.ass', '-q:v', '2', 'thumbnail.jpg'], cwd=d, capture_output=True, text=True)
+    if r.returncode or not os.path.exists(out): return jsonify(error=r.stderr[-300:] or 'Không tạo được ảnh'), 500
+    return send_file(out, mimetype='image/jpeg', max_age=0)
+
 @app.post('/api/job/<j>/ocr-clear')
 def ocr_clear(j):
     jdir(j); ovs = [o for o in get_ovs(j) if not o.get('auto')]
