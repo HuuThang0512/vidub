@@ -441,12 +441,12 @@ const PRESETS={classic:{color:'#ffffff',mode:'outline',outlineColor:'#000000',ou
 function applyPreset(p){const o=PRESETS[p];if(!o)return;for(const[k,v]of Object.entries(o)){if(k=='mode')setMode(v,true);else{const e=$(k);if(e.type=='checkbox')e.checked=v;else e.value=v}}$('preset').value='';upd()}
 
 // ---------- status ----------
-function setStatus(st){
+function setStatus(st){window._lastSt=st;
   $('stMsg').innerHTML=st.error?`<span class="err">⚠ ${st.error}</span>`:(st.msg||'');
   $('stBar').style.width=(st.progress||0)+'%';$('stPct').textContent=st.busy?(st.progress||0)+'%':'';
   const busy=!!st.busy, has=!!JOB, hasS=SEGS.length>0, hasT=SEGS.some(s=>s.tgt);
   $('btnCancel').classList.toggle('hide',!busy);$('btnCancel').disabled=false;
-  $('btnRetr').disabled=busy||!has;$('btnTr').disabled=$('btnTr2').disabled=busy||!hasS;$('btnRender').disabled=busy||!hasT;$('btnSave').disabled=!hasS;$('btnFrame').disabled=!has;
+  $('btnRetr').disabled=busy||!has;$('btnTr').disabled=$('btnTr2').disabled=busy||!hasS;$('btnRender').disabled=busy||!(hasT||(typeof OVS!=='undefined'&&OVS.some(x=>(x.text||'').trim())));$('btnSave').disabled=!hasS;$('btnFrame').disabled=!has;
 }
 async function refresh(full){
   if(!JOB)return;const d=await api('/api/job/'+JOB);META=d.meta;
@@ -531,7 +531,7 @@ async function runOcr(){if(!JOB)return;if(OVS.some(o=>o.auto)&&!confirm('Dò l�
   await saveOvs();try{await post(`/api/job/${JOB}/ocr`,{key:$('key').value.trim(),model:$('gModel').value,target:$('target').value,keepStatic:$('ocrStatic').checked,subsOnly:$('ocrSubs').checked,style:defStyle()});window._ocrRun=true;refresh()}
   catch(e){$('stMsg').innerHTML=`<span class="err">${esc(e.message)}</span>`}}
 async function clearOcr(){if(!confirm('Xóa toàn bộ chữ tự động? (chữ chèn tay giữ nguyên)'))return;await post(`/api/job/${JOB}/ocr-clear`,{});await loadOvs();refresh()}
-function drawOvList(){
+function drawOvList(){if(window._lastSt)setStatus(window._lastSt);
   $('btnOcrClr').classList.toggle('hide',!OVS.some(o=>o.auto));
   const b=$('ovBody');
   if(!OVS.length){b.innerHTML='<tr><td class="muted">Chưa có chữ chèn tay</td></tr>';return}
