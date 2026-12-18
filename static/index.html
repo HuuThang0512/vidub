@@ -185,6 +185,7 @@ td textarea:focus{border-color:var(--acc);background:var(--panel2);outline:none}
     <div class="muted" style="margin-bottom:8px">Tua tới đoạn cần chèn (VD: công thức), bấm <b>+ Thêm chữ</b>, gõ nội dung (xuống dòng thoải mái), rồi <b>kéo ô trên video</b> đè lên chữ gốc, kéo góc cam để chỉnh cỡ. Tự lưu.</div>
     <div class="row">
       <button onclick="addOv()" id="btnAddOv" disabled>➕ Thêm chữ tại đây</button>
+      <button onclick="ovVoiceLong()" title="Tắt đọc giọng cho các dòng dài / nhiều dòng (công thức)">🔇 Không đọc dòng dài</button>
       <button onclick="runOcr()" id="btnOcr" disabled title="Tự dò chữ có sẵn trong video (phụ đề gốc, công thức...), Gemini đọc + dịch rồi đặt đè đúng chỗ">🔎 Tự dịch chữ trên hình</button>
       <button onclick="pickBox()" id="btnPick" title="Kéo khung quanh 1 dòng sub chưa được dịch trên video, app tự đọc + dịch + tìm thời gian hiện">🎯 Chọn sub để dịch</button>
       <button onclick="clearOcr()" id="btnOcrClr" class="hide" title="Xóa các ô chữ do máy tự tạo, giữ chữ chèn tay">🧹 Xóa chữ tự động</button>
@@ -501,6 +502,7 @@ const r=await fetch(`/api/job/${JOB}/thumb`,{method:'POST',headers:{'Content-Typ
 const u=URL.createObjectURL(await r.blob());$('thImg').src=u;$('thImg').style.display='';$('thDl').href=u;$('thDl').style.display=''}
 function ovStyle(){const s={color:$('allColor').value,bg:$('allBg').value,bgOpacity:+$('allOp').value,scale:+$('allSc').value};if($('allFont').value)s.font=$('allFont').value;if($('allPadOn').checked){s.pad=+$('allPad').value;s.radius=+$('allRad').value}if($('allBordOn').checked){s.bord=$('allBord').value;s.bordW=+$('allBordW').value}if($('allMode').value)s.mode=$('allMode').value;return s}
 function defStyle(){return $('allDef').checked?ovStyle():null}
+function ovVoiceLong(){const n=+prompt('Không đọc các dòng dài hơn bao nhiêu ký tự? (vd công thức)','40');if(!n)return;let c=0;OVS.forEach(x=>{const L=(x.text||'').replace(/\s+/g,' ').length;const ml=(x.text||'').trim().split('\n').length;x.noVoice=L>n||ml>2;if(x.noVoice)c++});ovChanged();drawOvList();drawOvBoxes();$('ovInfo').textContent=c+' dòng sẽ không đọc'}
 function ovApplyAll(){const w=$('allWho').value;let n=0;OVS.forEach(o=>{if(w=='auto'&&!o.auto||w=='manual'&&o.auto)return;o.color=$('allColor').value;o.bg=$('allBg').value;o.bgOpacity=+$('allOp').value;o.scale=+$('allSc').value;if($('allFont').value)o.font=$('allFont').value;if($('allPadOn').checked){o.pad=+$('allPad').value;o.radius=+$('allRad').value}if($('allBordOn').checked){o.bord=$('allBord').value;o.bordW=+$('allBordW').value}if($('allMode').value)o.mode=$('allMode').value;n++});ovChanged();drawOvList();saveSettings();$('ovInfo').textContent='Đã đổi '+n+' ô'+($('allDef').checked?' · đã lưu làm mặc định':'')}
 function ovSet(k,f,v){OVS[k][f]=v;if(f=='start'||f=='end'){OVS[k][f]=Math.max(0,+v||0)}ovChanged()}
 function ovNow(k,f){OVS[k][f]=+($('vid').currentTime||0).toFixed(1);drawOvList();ovChanged()}
@@ -536,7 +538,7 @@ function drawOvList(){if(window._lastSt)setStatus(window._lastSt);
   const b=$('ovBody');
   if(!OVS.length){b.innerHTML='<tr><td class="muted">Chưa có chữ chèn tay</td></tr>';return}
   b.innerHTML=OVS.map((o,k)=>`<tr class="${k==ovSel?'sel':''}">
-   <td style="white-space:nowrap">${o.auto?`<span class="obadge" title="Máy tự dò + dịch${o.src?': '+esc(o.src):''}">🤖 ${o.kind=='dialogue'?'phụ đề gốc':'chữ'}</span><br>`:''}<button onclick="ovGo(${k})" title="Tua tới">▶</button><br>
+   <td style="white-space:nowrap">${o.auto?`<span class="obadge" title="Máy tự dò + dịch${o.src?': '+esc(o.src):''}">🤖 ${o.kind=='dialogue'?'phụ đề gốc':'chữ'}</span><br>`:''}<button onclick="ovGo(${k})" title="Tua tới">▶</button><br><label class="chk" title="Bỏ tích: dòng này chỉ hiện chữ, không đọc giọng"><input type="checkbox" ${o.noVoice?'':'checked'} onchange="OVS[${k}].noVoice=!this.checked;ovChanged()"> 🔊 Đọc</label><br>
     <label class="muted">Từ</label> <input type="number" step="0.1" value="${f2(o.start)}" onchange="ovSet(${k},'start',this.value)"><button onclick="ovNow(${k},'start')" title="Lấy thời điểm đang xem">⏱</button><br>
     <label class="muted">Đến</label> <input type="number" step="0.1" value="${f2(o.end)}" onchange="ovSet(${k},'end',this.value)"><button onclick="ovNow(${k},'end')" title="Lấy thời điểm đang xem">⏱</button></td>
    <td style="width:100%"><textarea data-k="${k}" rows="4" style="width:100%" oninput="ovSet(${k},'text',this.value)" onfocus="ovSel=${k};drawOvBoxes()">${esc(o.text||'')}</textarea>
@@ -576,8 +578,8 @@ function drawOvBoxes(){
     if(o.mode=='outline'){d.style.background='transparent';d.style.textShadow='0 0 3px #000,0 0 2px #000,0 0 1px #000'}if(o.mode=='blur'){d.style.background='rgba(0,0,0,.08)';d.style.backdropFilter='blur(6px)';d.style.textShadow='0 0 3px #000,0 0 2px #000'}if(o.mode=='edge'){d.style.top=P.y+((o.y+o.h/2)<.5?.03:.97-o.h)*P.h+'px'}if(o.bord&&(o.bordW??1)>0){const b=Math.max(1,fs*.06*(o.bordW??1)),c=o.bord;d.style.textShadow=`${b}px 0 ${c},-${b}px 0 ${c},0 ${b}px ${c},0 -${b}px ${c},${b}px ${b}px ${c},-${b}px -${b}px ${c},${b}px -${b}px ${c},-${b}px ${b}px ${c}`}{const sc=P.h/(window._vh||1080),pp=(o.pad||0)*sc;if(pp){d.style.left=parseFloat(d.style.left)-pp+'px';d.style.top=parseFloat(d.style.top)-pp+'px';d.style.width=bw+2*pp+'px';d.style.height=bh+2*pp+'px'}d.style.borderRadius=(o.radius||0)*sc+'px'}if(ovSel>=0&&k!=ovSel)d.style.opacity='.3';L.appendChild(d);
     if(k==ovSel){const tb=document.createElement('div');tb.className='otb';
       Object.assign(tb.style,{left:P.x+o.x*P.w+'px',top:Math.max(0,P.y+o.y*P.h-30)+'px'});
-      tb.innerHTML=`<button title="Xóa ô này (phím Delete)">🗑 Xóa</button><button title="Xóa mọi ô cùng chữ gốc">🗑×all</button><button title="Bỏ chọn (Esc)">✕</button>`;
-      const [b1,b2,b3]=tb.children;tb.onpointerdown=e=>e.stopPropagation();
+      tb.innerHTML=`<button title="Xóa ô này (phím Delete)">🗑 Xóa</button><button title="Xóa mọi ô cùng chữ gốc">🗑×all</button><button title="Bật/tắt đọc giọng dòng này">${o.noVoice?'🔇 Không đọc':'🔊 Đọc'}</button><button title="Bỏ chọn (Esc)">✕</button>`;
+      const [b1,b2,b4,b3]=tb.children;b4.onclick=()=>{o.noVoice=!o.noVoice;ovChanged();drawOvList();drawOvBoxes()};tb.onpointerdown=e=>e.stopPropagation();
       b1.onclick=()=>ovDel(k,true);b2.onclick=()=>ovDelSame(k);b3.onclick=()=>{ovSel=-1;drawOvList();drawOvBoxes()};L.appendChild(tb)}});
 }
 $('vid').addEventListener('timeupdate',()=>drawOvBoxes());

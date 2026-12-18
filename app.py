@@ -1179,7 +1179,7 @@ def do_render(j, opt):
     voice_ocr = bool(opt.get('voiceOcr'))
     if voice_ocr:  # read the translated ON-SCREEN subtitles, each one at the moment it appears
         segs = sorted(({'start': float(x['start']), 'end': float(x['end']), 'tgt': ' '.join((x.get('text') or '').split())}
-                       for x in get_ovs(j) if x.get('auto') and x.get('kind') == 'dialogue' and (x.get('text') or '').strip()), key=lambda x: x['start'])
+                       for x in get_ovs(j) if x.get('auto') and x.get('kind') == 'dialogue' and not x.get('noVoice') and (x.get('text') or '').strip()), key=lambda x: x['start'])
         if not segs: raise RuntimeError('Chưa có phụ đề trên hình nào được dịch. Bấm 🔎 Tự dịch chữ trên hình trước.')
     if not segs and not get_ovs(j): raise RuntimeError('Chưa có câu nào được dịch')
     src = os.path.join(d, 'input.mp4'); total, w0, h0 = probe(src)
