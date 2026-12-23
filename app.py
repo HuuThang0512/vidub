@@ -108,6 +108,7 @@ def do_transcribe(j, model_size, lang):
     model_size = local_whisper(j, model_size)
     if key not in WHISPER:
         try:
+            if not gpu_ok(model_size): raise RuntimeError('no usable GPU')
             mm = WhisperModel(model_size, device='cuda', compute_type='float16')
             import numpy as np
             list(mm.transcribe(np.zeros(32000, dtype=np.float32), language='en')[0])  # generator is lazy: force a real GPU run
@@ -156,6 +157,22 @@ def do_transcribe(j, model_size, lang):
 
 WFILES = ('config.json', 'tokenizer.json', 'vocabulary.txt', 'model.bin')
 MIRRORS = ('https://huggingface.co', 'https://hf-mirror.com')
+
+_GPU = {}
+def gpu_ok(path):
+    """Test the CUDA Whisper path in a separate process with a timeout: a missing cuBLAS/cuDNN DLL can
+    hang or crash the app's own thread forever (stuck at 'loading Whisper')."""
+    if 'ok' not in _GPU:
+        code = ("import sys,numpy as np;from faster_whisper import WhisperModel;"
+                "m=WhisperModel(sys.argv[1],device='cuda',compute_type='float16');"
+                "list(m.transcribe(np.zeros(32000,dtype=np.float32),language='en')[0]);print('GPUOK')")
+        try:
+            r = subprocess.run([sys.executable.replace('pythonw.exe', 'python.exe'), '-c', code, path],
+                               capture_output=True, text=True, timeout=90, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            _GPU['ok'] = 'GPUOK' in r.stdout
+        except Exception: _GPU['ok'] = False
+        print('Whisper GPU usable:', _GPU['ok'])
+    return _GPU['ok']
 
 def local_whisper(j, name):
     """Return a local folder with the Whisper model, downloading it (resumable, fastest mirror, with progress) if needed."""
